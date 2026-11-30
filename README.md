@@ -44,3 +44,20 @@ Pure TypeScript patient identity engine core shared by Kiorly Clinic, Kiorly Pha
 
 - **0.1.1** (30 Nov 2026): consonant skeletons no longer decide the given name. When both records have a same-script name the given-name verdict uses it; a cross-script-only likeness is `partial` (human review), never `agree`. `firstNameFloor` 0.8 → 0.85 (Mohamed vs Mahmoud scored 0.804). Found by the Pharmacy integration (Omar vs Amr on one phone). Bench after the change: recall 0.9616, precision 0.9859, twins suggested 36/478, false merges 0.
 - **0.1.2** (30 Nov 2026): a labelled ID-back expiry date written without separators (`20300418`, what the PaddleOCR Arabic model returns) is read only when exactly one reading is a real calendar date; found by the OCR evaluation (`kiorex-identity-ml-eval`, expiry was 0%). Never guessed outside an expiry label.
+
+
+---
+
+## Status and documentation (1 Dec 2026)
+
+Pure patient identity engine (names, EG national ID, matcher, blind index, tokens, import planning).
+
+| Area | Status |
+|---|---|
+| Version | 0.1.2 (public repo, CI green); consumed by Clinic, Pharmacy, Lab, Radiology and the platform |
+| Matcher evidence | synthetic bench only (50k records, 0 false merges, recall 0.96); not a clinical validation |
+| SA and AE adapters | scaffolds only |
+
+Run and test: `npm test`, `npm run bench`.
+
+Labels: **BUILT** (code and tests pushed), **FIXTURE_TESTED** (local mocks or fixtures only), **SIMULATED** (built-in simulator), **OFF** (flag or mode keeps it disabled), **UNVERIFIED** (needs a human, vendor, regulator or counsel). Nothing is deployed from this programme. Diagram atlas (system, eRx, Lab, Radiology, provider config, identity, environments): `kiorex-v2/_docs/architecture/SYSTEM_DIAGRAMS.md`. Handoff and remaining work: `kiorex-v2/_docs/LLM_HANDOFF.md` (section 12 and later). Go-live checklist: `kiorex-v2/_docs/LAUNCH_PREPARATION_GUIDE.md`.
