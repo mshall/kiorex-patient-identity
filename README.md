@@ -1,0 +1,41 @@
+# @kiorex/patient-identity
+
+Pure TypeScript patient identity engine core shared by Kiorly Clinic, Kiorly Pharmacy, Lab, Radiology and the Kiorex platform. Same shape as `@kiorex/erx-core`: no database, no network, no environment reads, no framework, no runtime dependencies (`node:crypto` only). Every function is deterministic: clocks and keys are passed in by the caller. Patient values are never written into errors or logs (errors carry stable codes).
+
+| Module | What |
+|---|---|
+| `digits` | `toAsciiDigits` (Arabic-Indic and Eastern/Persian to 0-9), `stripNonDigits` |
+| `arabic` | `normalizeArabicName` (tashkeel, tatweel, alef forms, ى ة ؤ ئ, `عبد` compounds, optional honorific strip), `tokenizeName`, `normalizeLatinName`, `transliterationKeys` (Mohamed/Muhammad, Abdel/Abd El, ou/u, ee/i, ph/f ...), consonant skeletons `arabicToLatinKey` / `latinSkeletonKey` for Arabic-to-Latin comparison |
+| `phone` | `normalizeEgyptianMobile` to E.164 `+201XXXXXXXXX` (010, 011, 012, 015), returns `{ e164, valid, reason }` |
+| `countries` | `CountryIdentityAdapter`, registry (`getCountryAdapter`, `registerCountryAdapter`), `normalizePhone(raw, cc)`. EG complete: National ID decode, passport shape, governorate list (`EG_GOVERNORATES`, `EG_ADDRESS_GOVERNORATES`), age of majority 18. SA and AE are `status: 'scaffold'` |
+| `matching` | explainable matcher: `matchRecords`, `rankCandidates`, `DEFAULT_MATCH_POLICY`, Jaro-Winkler and token set similarity, outcomes `VERIFIED_EXISTING` / `POSSIBLE_MATCH` / `CONFLICT` / `NO_MATCH` / `INSUFFICIENT_INFO`, FHIR R4 `toFhirPatient`, `matchToFhirBundle`, `matchToFhirParameters` (`match-grade`) |
+| `blind-index` | `blindIndex` (HMAC-SHA256, purpose separated), `blockingKeys` for candidate retrieval over blind indexes, `maskNationalId`, `maskPhone`, `maskName` |
+| `completeness` | registration levels L1 QUICK to L4 EXTENDED, `VerticalOnboardingPolicy` per vertical and workflow, `DEFAULT_ONBOARDING_POLICIES`, `assessCompleteness` |
+| `extract` | deterministic drafts from OCR or speech text, never calls a model: `extractFromSpeechTranscript`, `extractFromEgyptianIdOcr`, `extractFromInsuranceCardOcr` |
+| `tokens` | Digital Health Passport `kxhp1` and registration link `kxrg1` (HMAC-SHA256 or ES256 signer, key rotation by `kid`, constant time compare, replay hooks) |
+| `migration` | `suggestColumnMapping` (AR/EN headers), `validateImportRow`, `planImport` (dry run), `rowIdempotencyKey` |
+| `events` | minimal-PII integration event types, `EVENT_SCHEMAS`, builders, `assertNoPii` |
+| `relationships` | relationship types, interaction roles, delegated scopes with expiry, `canActFor`, `isMinor`, `dependentTransitionDue` |
+
+`npm test` (vitest), `npm run lint` (tsc), `npm run build` (tsup, ESM + CJS + types), `npm run pack:local` (tarball in `dist-pack/`, vendored by consumers), `npm run bench` (synthetic benchmark, writes `bench/RESULTS.md`).
+
+## Design rules
+
+- Never invent a value. A missing input stays null or `missing`; nothing is guessed, defaulted or repaired.
+- An approximate age is kept as `approxAgeYears` and never becomes a date of birth (matching, FHIR mapping, extraction and import all keep it separate).
+- `VERIFIED_EXISTING` is only reachable through an agreeing strong identifier (national id, passport, external id; MRN only if the caller opts in). Name, date of birth and phone, alone or in any combination, can never produce it. A shared household phone never merges two people.
+- All identifiers are optional. Patients without a national id are fully supported.
+- Input text to the extractors is data: instructions inside it are never followed, only pattern-matching fields come out, and every result is a draft for a human to confirm.
+
+## Limitations (read before relying on this)
+
+- **No government verification.** Format validation of a National ID or passport says nothing about whether the number was issued, belongs to the person in front of you, or is still valid.
+- **The National ID check digit (digit 14) is NOT verified.** No official algorithm is published. Only structure, century digit, a real calendar birth date that is not in the future, and a known governorate code are checked. `checkDigitVerified` is always `false`. Digit 13 odd/even gives sex as encoded in the number.
+- **Transliteration is a heuristic.** `transliterationKeys` and the consonant skeleton fold common Egyptian spelling variants but are many-to-one (Mohamed and Mahmoud share a skeleton; Samir and Samar share a key; Yusuf and Youssef differ by vowel). They support blocking and fuzzy comparison and are never an identifier.
+- **Thresholds are uncalibrated.** `DEFAULT_MATCH_POLICY` weights and thresholds are starting points. Until they are run against a representative, labelled synthetic (then de-identified real) dataset for the target clinics, treat scores as ranking aids, not probabilities. The benchmark in `bench/RESULTS.md` measures one synthetic population only.
+- **Twins, siblings and shared phones cannot be separated by data alone.** The matcher caps their score (`maxScoreOnGivenNameMismatch`) and never verifies them; a human decides.
+- **Scaffold countries.** `SA` and `AE` adapters list document types and check lengths only. They are not validated against any national specification.
+- **Extraction coverage.** Arabic number words are supported for ages 1-120 in common Egyptian and MSA forms; English number words are not. Localities and names are returned as spoken, not matched to a gazetteer. Grammatical gender is only a weak, low-confidence hint for `sex`. ID card layout is heuristic (name lines above the first address-like line); back-side occupation, marital status and religion are never extracted (data minimisation).
+- **Tokens carry no demographics.** A health passport token holds only an opaque subject reference; resolving it, storing used `jti` values and revoking keys are the caller's job (the verifier takes `isJtiUsed`, `isNonceUsed` and `revokedKids` hooks).
+- **`assertNoPii` is a guard, not a classifier.** It catches Arabic letters, e-mail addresses, Egyptian National ID and mobile shapes and forbidden key names. It cannot recognise a Latin name.
+- **Clock and timezone.** Callers pass `now`. Day boundaries are UTC. A 29 February birth date reaches an age on 1 March in non leap years (a convention, not a legal statement).

@@ -1,0 +1,44 @@
+{
+  "name": "@kiorex/patient-identity",
+  "version": "0.1.0",
+  "description": "Kiorex patient identity engine core: pure TypeScript shared by Kiorly Clinic, Pharmacy, Lab, Radiology and the Kiorex platform (Egyptian national ID format, Arabic/Latin name normalisation, explainable patient matching, blind indexes, completeness levels, deterministic OCR/speech extraction, health passport tokens, import planning, minimal-PII events, relationships). No I/O, no database, no network, no framework.",
+  "license": "UNLICENSED",
+  "private": false,
+  "type": "module",
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "main": "./dist/index.cjs",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "import": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "require": {
+        "types": "./dist/index.d.cts",
+        "default": "./dist/index.cjs"
+      }
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "tsup",
+    "lint": "tsc --noEmit",
+    "test": "vitest run",
+    "bench": "npm run build && node bench/run.mjs",
+    "pack:local": "npm run build && mkdir -p dist-pack && npm pack --pack-destination dist-pack"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "tsup": "^9.0.0",
+    "typescript": "~5.9.3",
+    "vitest": "^5.1.1"
+  }
+}
