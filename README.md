@@ -39,3 +39,7 @@ Pure TypeScript patient identity engine core shared by Kiorly Clinic, Kiorly Pha
 - **Tokens carry no demographics.** A health passport token holds only an opaque subject reference; resolving it, storing used `jti` values and revoking keys are the caller's job (the verifier takes `isJtiUsed`, `isNonceUsed` and `revokedKids` hooks).
 - **`assertNoPii` is a guard, not a classifier.** It catches Arabic letters, e-mail addresses, Egyptian National ID and mobile shapes and forbidden key names. It cannot recognise a Latin name.
 - **Clock and timezone.** Callers pass `now`. Day boundaries are UTC. A 29 February birth date reaches an age on 1 March in non leap years (a convention, not a legal statement).
+
+## Changelog
+
+- **0.1.1** (30 Nov 2026): consonant skeletons no longer decide the given name. When both records have a same-script name the given-name verdict uses it; a cross-script-only likeness is `partial` (human review), never `agree`. `firstNameFloor` 0.8 → 0.85 (Mohamed vs Mahmoud scored 0.804). Found by the Pharmacy integration (Omar vs Amr on one phone). Bench after the change: recall 0.9616, precision 0.9859, twins suggested 36/478, false merges 0.

@@ -99,7 +99,7 @@ export const DEFAULT_MATCH_POLICY: MatchPolicy = {
   maxScoreWithoutName: 0.79,
   maxScoreOnGivenNameMismatch: 0.59,
   thresholds: { possible: 0.6, probable: 0.8 },
-  name: { agreeAtLeast: 0.9, partialAtLeast: 0.75, conflictBelow: 0.7, firstNameFloor: 0.8, partialCap: 0.6, minTokensToAgree: 2, skeletonFactor: 0.95, previousNameFactor: 0.95 },
+  name: { agreeAtLeast: 0.9, partialAtLeast: 0.75, conflictBelow: 0.7, firstNameFloor: 0.85, partialCap: 0.6, minTokensToAgree: 2, skeletonFactor: 0.95, previousNameFactor: 0.95 },
   approxAgeToleranceYears: 3,
   disagreePenalty: { dob: 1, sex: 1, name: 0.5, approxAge: 0.5 },
   minInformativeAttributes: 2,
@@ -214,7 +214,11 @@ function formsOf(r: PatientRecord): { current: NameForms; previous: NameForms } 
 
 const hasAnyName = (r: PatientRecord) => !!(r.nameAr?.trim() || r.nameEn?.trim());
 
-interface NameCompare { score: number; first: number; minTokens: number; viaPrevious: boolean }
+interface NameCompare {
+  score: number; first: number; minTokens: number; viaPrevious: boolean;
+  /** True when no same-script form pair exists and the result rests on consonant skeletons only (0.1.1). */
+  skeletonOnly: boolean;
+}
 
 function compareForms(a: NameForms, b: NameForms, policy: MatchPolicy, factor: number): NameCompare | null {
   let best: NameCompare | null = null;
@@ -222,7 +226,8 @@ function compareForms(a: NameForms, b: NameForms, policy: MatchPolicy, factor: n
   for (const [kind, f] of kinds) {
     for (const x of a[kind]) for (const y of b[kind]) {
       const score = tokenSetJaroWinkler(x, y) * f * factor;
-      if (!best || score > best.score) best = { score, first: jaroWinkler(x[0]!, y[0]!) * f * factor, minTokens: Math.min(x.length, y.length), viaPrevious: false };
+      const first = jaroWinkler(x[0]!, y[0]!) * f * factor;
+      if (!best || score > best.score) best = { score, first, minTokens: Math.min(x.length, y.length), viaPrevious: false, skeletonOnly: kind === "skel" };
     }
   }
   return best;
@@ -231,6 +236,12 @@ function compareForms(a: NameForms, b: NameForms, policy: MatchPolicy, factor: n
 function compareNames(q: PatientRecord, c: PatientRecord, policy: MatchPolicy): NameCompare | null {
   const qf = formsOf(q), cf = formsOf(c);
   let best = compareForms(qf.current, cf.current, policy, 1);
+  // 0.1.1: skeletons are many-to-one (Omar/Amr -> "mr", Mohamed/Mahmoud -> "mhmd"). When both records have a same-script
+  // form, the given-name verdict comes from that form, never from a skeleton likeness.
+  if (best?.skeletonOnly) {
+    const sameScript = compareForms({ ...qf.current, skel: [] }, { ...cf.current, skel: [] }, policy, 1);
+    if (sameScript) best = { ...best, first: sameScript.first, skeletonOnly: false };
+  }
   const alts = [
     compareForms(qf.current, cf.previous, policy, policy.name.previousNameFactor),
     compareForms(qf.previous, cf.current, policy, policy.name.previousNameFactor),
@@ -365,7 +376,10 @@ export function matchRecords(query: PatientRecord, candidate: PatientRecord, pol
       nameScore = nc.score;
       const n = policy.name;
       let v: number;
-      if (nc.score >= n.agreeAtLeast && nc.first >= n.firstNameFloor && nc.minTokens >= n.minTokensToAgree) { nameResult = "agree"; v = 1; nameAgreeStrict = true; }
+      if (nc.skeletonOnly && nc.score >= n.partialAtLeast) {
+        // Cross-script only: the given name can be neither confirmed nor refuted, so it is "partial" (human review), never "agree".
+        nameResult = "partial"; v = Math.min(nc.score, n.partialCap);
+      } else if (nc.score >= n.agreeAtLeast && nc.first >= n.firstNameFloor && nc.minTokens >= n.minTokensToAgree) { nameResult = "agree"; v = 1; nameAgreeStrict = true; }
       else if (nc.score >= n.partialAtLeast) {
         nameResult = "partial";
         givenNameMismatch = nc.first < n.firstNameFloor;

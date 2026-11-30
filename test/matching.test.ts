@@ -322,3 +322,18 @@ describe("FHIR mapping", () => {
     expect(matchToFhirBundle(rankCandidates({ nameAr: "x" }, [rec]), new Map([["p1", rec]])).total).toBe(0);
   });
 });
+
+describe("consonant skeletons never make a given name agree (0.1.1)", () => {
+  const sib = (nameEn: string, nameAr?: string): PatientRecord => ({ nameEn, nameAr, mobileE164: "+201001112223", dob: "2010-03-03", sex: "male" });
+  for (const [a, b] of [["Omar Khaled Hassan", "Amr Khaled Hassan"], ["Mohamed Khaled Hassan", "Mahmoud Khaled Hassan"]] as const) {
+    it(`${a} vs ${b} on one phone and dob: name is not 'agree'`, () => {
+      const r = matchRecords(sib(a), sib(b));
+      expect(r.reasons.find((x) => x.attribute === "name")?.result).not.toBe("agree");
+      expect(r.outcome).not.toBe("VERIFIED_EXISTING");
+    });
+  }
+  it("same Arabic name still agrees in-script", () => {
+    const r = matchRecords(sib("x", "عمرو خالد حسن"), sib("y", "عمرو خالد حسن"));
+    expect(r.reasons.find((x) => x.attribute === "name")?.result).toBe("agree");
+  });
+});
