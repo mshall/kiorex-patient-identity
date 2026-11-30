@@ -1,6 +1,6 @@
 {
   "name": "@kiorex/patient-identity",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Kiorex patient identity engine core: pure TypeScript shared by Kiorly Clinic, Pharmacy, Lab, Radiology and the Kiorex platform (Egyptian national ID format, Arabic/Latin name normalisation, explainable patient matching, blind indexes, completeness levels, deterministic OCR/speech extraction, health passport tokens, import planning, minimal-PII events, relationships). No I/O, no database, no network, no framework.",
   "license": "UNLICENSED",
   "private": false,

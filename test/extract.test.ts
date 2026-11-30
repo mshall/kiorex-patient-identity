@@ -338,3 +338,22 @@ describe("insurance card OCR", () => {
     expect(extractFromInsuranceCardOcr([])).toMatchObject({ insurer: null, memberId: null, policyNo: null, expiry: null, source: "SCANNED_NOT_VERIFIED" });
   });
 });
+
+describe("compact expiry date next to a label (0.1.2)", () => {
+  const back = (text: string) => extractFromEgyptianIdOcr([{ text, confidence: 0.9 }], "back");
+  it("reads 8 digits without separators after an expiry label", () => {
+    expect(back("تاريخ الانتهاء ٢٠٣٠٠٤١٨").expiryDate?.value).toBe("2030-04-18");
+  });
+  it("returns nothing when the 8 digits are not a real date", () => {
+    expect(back("تاريخ الانتهاء ٩٩٩٩٩٩٩٩").expiryDate).toBeNull(); // no reading is a real date
+    expect(back("تاريخ الانتهاء ٢٠٣٠١٣٤٥").expiryDate).toBeNull();
+  });
+  it("ignores an 8-digit run without an expiry label and longer digit runs", () => {
+    expect(back("٢٠٣٠٠٤١٨").expiryDate).toBeNull();
+    expect(back("تاريخ الانتهاء ٢٩٠٠١٠١١٢٣٤٥٦٧").expiryDate).toBeNull();
+  });
+});
+
+it("reads DDMMYYYY when it is the only real reading", () => {
+  expect(extractFromEgyptianIdOcr([{ text: "valid until 18042030", confidence: 0.9 }], "back").expiryDate?.value).toBe("2030-04-18");
+});

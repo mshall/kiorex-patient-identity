@@ -12,7 +12,7 @@ Package: @kiorex/patient-identity 0.1.0. Synthetic data only (deterministic PRNG
 
 - Store: 50000 synthetic patient records (50000 persons: households sharing a mobile number, 1500 twin pairs sharing date of birth, mobile and surname, 70% with a national id, 8% without a date of birth, 10% without a mobile)
 - Queries: 5978 (4500 returning patients with transliteration variants, alef/ta marbuta variants, typos, changed or missing phone, swapped day and month; 500 new people sharing a stored household phone and surname; 478 new people who are the missing twin of a stored person; 500 unrelated new people)
-- Blocking (blind index keys, HMAC-SHA256): national id, mobile, name skeleton (first | last) + birth year; max 200 candidates per query; index build 661 ms for 50000 records
+- Blocking (blind index keys, HMAC-SHA256): national id, mobile, name skeleton (first | last) + birth year; max 200 candidates per query; index build 639 ms for 50000 records
 - Average candidates ranked per query: 3.1; blocking recall (true person among candidates, returning queries): 0.9640
 
 ## Quality (top-1 result per query; "suggested" = VERIFIED_EXISTING or POSSIBLE_MATCH)
@@ -36,6 +36,6 @@ Package: @kiorex/patient-identity 0.1.0. Synthetic data only (deterministic PRNG
 
 | p50 | p95 | p99 | max |
 |---|---|---|---|
-| 0.060 ms | 0.133 ms | 0.182 ms | 1.892 ms |
+| 0.059 ms | 0.132 ms | 0.179 ms | 2.005 ms |
 
 Notes: single thread, in memory, cold JIT included. The blocking keys do not find a returning patient who has no national id, a changed phone and a name whose consonants differ by a typo; that is the blocking-recall gap above and is why a real deployment should add a fuzzy name index.

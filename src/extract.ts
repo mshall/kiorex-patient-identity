@@ -384,6 +384,23 @@ function dropSensitive(lines: Array<OcrLine & { fold: string }>): Array<OcrLine 
   return out;
 }
 
+/**
+ * 0.1.2: a labelled expiry date that the recogniser returned without separators ("20300418": PaddleOCR's Arabic model drops "/").
+ * Only used next to an expiry label, only for exactly one 8-digit run, and only when exactly one reading (YYYYMMDD or DDMMYYYY,
+ * year 1900 to 2199) is a real calendar date. Anything ambiguous returns null: the field stays empty rather than guessed.
+ */
+function parseCompactDate(s: string): { y: number; m: number; d: number } | null {
+  const runs = toAsciiDigits(s).match(/\d+/g)?.filter((r) => r.length >= 6) ?? [];
+  if (runs.length !== 1 || runs[0]!.length !== 8) return null;
+  const r = runs[0]!;
+  const a = { y: +r.slice(0, 4), m: +r.slice(4, 6), d: +r.slice(6, 8) };
+  const b = { d: +r.slice(0, 2), m: +r.slice(2, 4), y: +r.slice(4, 8) };
+  const okA = a.y >= 1900 && a.y <= 2199 && isRealDate(a.y, a.m, a.d);
+  const okB = b.y >= 1900 && b.y <= 2199 && isRealDate(b.y, b.m, b.d);
+  if (okA === okB) return null;
+  return okA ? a : { y: b.y, m: b.m, d: b.d };
+}
+
 function parseDateParts(s: string): { y: number; m: number; d: number } | null {
   const m = /(\d{1,4})\s*[\/\-.]\s*(\d{1,2})\s*[\/\-.]\s*(\d{1,4})/.exec(s);
   if (!m) return null;
@@ -450,6 +467,10 @@ export function extractFromEgyptianIdOcr(lines: OcrLine[], side: "front" | "back
   } else {
     const e = dateLines.find((d) => expLabel(d.l.fold));
     if (e) res.expiryDate = field(toIso(e.p!), e.l.confidence);
+    else {
+      const c = all.find((l) => expLabel(l.fold) && parseCompactDate(l.text));
+      if (c) res.expiryDate = field(toIso(parseCompactDate(c.text)!), Math.min(c.confidence, 0.8));
+    }
   }
 
   if (side === "back") return res; // nothing else is extracted from the back

@@ -43,3 +43,4 @@ Pure TypeScript patient identity engine core shared by Kiorly Clinic, Kiorly Pha
 ## Changelog
 
 - **0.1.1** (30 Nov 2026): consonant skeletons no longer decide the given name. When both records have a same-script name the given-name verdict uses it; a cross-script-only likeness is `partial` (human review), never `agree`. `firstNameFloor` 0.8 → 0.85 (Mohamed vs Mahmoud scored 0.804). Found by the Pharmacy integration (Omar vs Amr on one phone). Bench after the change: recall 0.9616, precision 0.9859, twins suggested 36/478, false merges 0.
+- **0.1.2** (30 Nov 2026): a labelled ID-back expiry date written without separators (`20300418`, what the PaddleOCR Arabic model returns) is read only when exactly one reading is a real calendar date; found by the OCR evaluation (`kiorex-identity-ml-eval`, expiry was 0%). Never guessed outside an expiry label.
