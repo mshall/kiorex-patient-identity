@@ -203,3 +203,100 @@ describe("registration modes", () => {
     expect(nurse.workflows.home_visit?.patientRequired).toBe(true);
   });
 });
+
+describe("EmpiRegistry persistence orchestration", () => {
+  it("creates master, links only when authorized, blocks conflict and dual mapping", async () => {
+    const { EmpiRegistry, InMemoryEmpiPersistence, EmpiInvariantError } = await import("../src/empi-registry.js");
+    const store = new InMemoryEmpiPersistence();
+    const reg = new EmpiRegistry(store);
+    const at = "2026-12-08T12:00:00Z";
+    const master = await reg.createMaster(at);
+    expect(isKupid(master.kupid)).toBe(true);
+
+    await expect(
+      reg.linkLocal({
+        kupid: master.kupid,
+        orgRef: "org1",
+        localPatientRef: "local-a",
+        mappingId: "map1",
+        at,
+        auth: {
+          matchOutcome: "CONFLICT",
+          assurance: "IA4",
+          linkingAuthorized: true,
+          centralMatchingPermitted: true,
+          resolutionState: "LINK_AUTHORIZED",
+        },
+      }),
+    ).rejects.toMatchObject({ code: "LINK_NOT_AUTHORIZED" });
+
+    const linked = await reg.linkLocal({
+      kupid: master.kupid,
+      orgRef: "org1",
+      localPatientRef: "local-a",
+      mappingId: "map1",
+      at,
+      auth: {
+        matchOutcome: "VERIFIED_EXISTING",
+        assurance: "IA3",
+        linkingAuthorized: true,
+        centralMatchingPermitted: true,
+      },
+    });
+    expect(linked.status).toBe("ACTIVE");
+    expect(linked.resolutionState).toBe("LINK_AUTHORIZED");
+
+    const other = await reg.createMaster(at);
+    await expect(
+      reg.linkLocal({
+        kupid: other.kupid,
+        orgRef: "org1",
+        localPatientRef: "local-a",
+        mappingId: "map2",
+        at,
+        auth: {
+          matchOutcome: "VERIFIED_EXISTING",
+          assurance: "IA3",
+          linkingAuthorized: true,
+          centralMatchingPermitted: true,
+        },
+      }),
+    ).rejects.toMatchObject({ code: "LOCAL_ALREADY_MAPPED" });
+  });
+
+  it("consumes identity challenges once; document conflict blocks", async () => {
+    const { EmpiRegistry, InMemoryEmpiPersistence } = await import("../src/empi-registry.js");
+    const store = new InMemoryEmpiPersistence();
+    const reg = new EmpiRegistry(store);
+    const at = "2026-12-08T12:00:00Z";
+    const a = await reg.createMaster(at);
+    const b = await reg.createMaster(at);
+    await store.insertChallenge({
+      challengeId: "ch1",
+      kupid: a.kupid,
+      orgRef: "org1",
+      purpose: "LINK",
+      audience: "org1",
+      expiresAt: "2026-12-08T13:00:00Z",
+    });
+    await reg.consumeIdentityChallenge("ch1", at);
+    await expect(reg.consumeIdentityChallenge("ch1", at)).rejects.toMatchObject({ code: "CHALLENGE_CONSUMED" });
+
+    await reg.bindAuthoritativeDocument({
+      documentId: "d1",
+      kupid: a.kupid,
+      namespace: "EG_NID",
+      documentType: "NATIONAL_ID",
+      valueBlindIndex: "hash1",
+    });
+    await expect(
+      reg.bindAuthoritativeDocument({
+        documentId: "d2",
+        kupid: b.kupid,
+        namespace: "EG_NID",
+        documentType: "NATIONAL_ID",
+        valueBlindIndex: "hash1",
+      }),
+    ).rejects.toMatchObject({ code: "DOCUMENT_CONFLICT" });
+  });
+});

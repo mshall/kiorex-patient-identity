@@ -1,4 +1,4 @@
-export const PATIENT_IDENTITY_VERSION = "0.2.1";
+export const PATIENT_IDENTITY_VERSION = "0.2.2";
 export * from "./util.js";
 export * from "./dates.js";
 export * from "./digits.js";
@@ -17,3 +17,4 @@ export * from "./kupid.js";
 export * from "./assurance.js";
 export * from "./resolution.js";
 export * from "./provider-link.js";
+export * from "./empi-registry.js";

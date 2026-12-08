@@ -1,7 +1,7 @@
 {
   "name": "@kiorex/patient-identity",
-  "version": "0.2.1",
-  "description": "Kiorex patient identity engine core (E10): KUPID, assurance levels, linking authorization gates, registration modes A–G, Arabic/Latin matching, blind indexes, tokens, import planning, relationships. Pure TypeScript; no I/O, no database, no network, no framework.",
+  "version": "0.2.2",
+  "description": "Kiorex patient identity engine core (E10): KUPID, assurance levels, linking authorization gates, EmpiRegistry persistence contracts, registration modes A–G, Arabic/Latin matching, blind indexes, tokens, import planning, relationships. Pure TypeScript; no I/O, no database, no network, no framework.",
   "license": "UNLICENSED",
   "private": false,
   "type": "module",
