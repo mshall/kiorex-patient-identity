@@ -16,6 +16,12 @@ Pure TypeScript patient identity engine core shared by Kiorly Clinic, Kiorly Pha
 | `migration` | `suggestColumnMapping` (AR/EN headers), `validateImportRow`, `planImport` (dry run), `rowIdempotencyKey` |
 | `events` | minimal-PII integration event types, `EVENT_SCHEMAS`, builders, `assertNoPii` |
 | `relationships` | relationship types, interaction roles, delegated scopes with expiry, `canActFor`, `isMinor`, `dependentTransitionDue` |
+| `kupid` | Opaque **KUPID** (`kupid_…`) master id; pairwise `kxpl_` provider-scoped refs (distinct from Passport `kxpr_`) |
+| `assurance` | Internal IA0–IA4 assessment; OTP alone ≤ IA2 and does not establish legal identity |
+| `resolution` | Match → resolution states; `evaluateLinkingAuthorization` (probabilistic match never auto-links; clinical access always false) |
+| `provider-link` | Pure types for provider-local mappings, merge/unlink lineage (persistence stays in products) |
+
+Registration modes A–G map onto workflows via `assessRegistrationMode` / `withRegistrationModes`. Vertical policies include **dental** and **nurse**.
 
 `npm test` (vitest), `npm run lint` (tsc), `npm run build` (tsup, ESM + CJS + types), `npm run pack:local` (tarball in `dist-pack/`, vendored by consumers), `npm run bench` (synthetic benchmark, writes `bench/RESULTS.md`).
 
@@ -42,6 +48,7 @@ Pure TypeScript patient identity engine core shared by Kiorly Clinic, Kiorly Pha
 
 ## Changelog
 
+- **0.2.0** (8 Dec 2026): EMPI foundation — KUPID, IA0–IA4 assurance, linking authorization gates, registration modes A–G, dental/nurse onboarding policies, provider-link type contracts. Vitest **243/243**. Does not enable eKYC or change product persistence.
 - **0.1.1** (30 Nov 2026): consonant skeletons no longer decide the given name. When both records have a same-script name the given-name verdict uses it; a cross-script-only likeness is `partial` (human review), never `agree`. `firstNameFloor` 0.8 → 0.85 (Mohamed vs Mahmoud scored 0.804). Found by the Pharmacy integration (Omar vs Amr on one phone). Bench after the change: recall 0.9616, precision 0.9859, twins suggested 36/478, false merges 0.
 - **0.1.2** (30 Nov 2026): a labelled ID-back expiry date written without separators (`20300418`, what the PaddleOCR Arabic model returns) is read only when exactly one reading is a real calendar date; found by the OCR evaluation (`kiorex-identity-ml-eval`, expiry was 0%). Never guessed outside an expiry label.
 
@@ -54,7 +61,7 @@ Pure patient identity engine (names, EG national ID, matcher, blind index, token
 
 | Area | Status |
 |---|---|
-| Version | 0.1.2 (public repo, CI green); consumed by Clinic, Pharmacy, Lab, Radiology and the platform |
+| Version | **0.2.0** (EMPI foundation); consumers may still pin 0.1.1/0.1.2 until Wave 6 vendor |
 | Matcher evidence | synthetic bench only (50k records, 0 false merges, recall 0.96); not a clinical validation |
 | SA and AE adapters | scaffolds only |
 

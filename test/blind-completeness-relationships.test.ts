@@ -71,7 +71,9 @@ describe("completeness", () => {
   const rec = (o: Partial<CompletenessRecord>): CompletenessRecord => o;
   const clinic = DEFAULT_ONBOARDING_POLICIES.clinic;
   it("exports a default policy for every vertical", () => {
-    expect(Object.keys(DEFAULT_ONBOARDING_POLICIES).sort()).toEqual(["clinic", "hospital", "kiorex", "lab", "pharmacy", "radiology"]);
+    expect(Object.keys(DEFAULT_ONBOARDING_POLICIES).sort()).toEqual([
+      "clinic", "dental", "hospital", "kiorex", "lab", "nurse", "pharmacy", "radiology",
+    ]);
   });
   it("achieves levels cumulatively", () => {
     expect(assessCompleteness(rec({}), clinic).level).toBe("NONE");

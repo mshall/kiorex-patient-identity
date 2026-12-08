@@ -13,10 +13,32 @@ import type { PatientRecord } from "./matching.js";
 
 export type RegistrationLevel = "L1" | "L2" | "L3" | "L4";
 export type AchievedLevel = "NONE" | RegistrationLevel;
-export type Vertical = "clinic" | "pharmacy" | "lab" | "radiology" | "hospital" | "kiorex";
+export type Vertical =
+  | "clinic"
+  | "pharmacy"
+  | "lab"
+  | "radiology"
+  | "hospital"
+  | "kiorex"
+  | "dental"
+  | "nurse";
+
+/**
+ * Progressive registration modes (EMPI programme §10).
+ * Mapped onto existing L1–L4 + workflow rules — do not duplicate policy engines.
+ */
+export type RegistrationMode =
+  | "A_QUICK_LOCAL"
+  | "B_STANDARD"
+  | "C_HIGH_ASSURANCE"
+  | "D_TEMPORARY_UNKNOWN"
+  | "E_AUTHORIZED_REPRESENTATIVE"
+  | "F_INTERNATIONAL"
+  | "G_ANONYMOUS_RETAIL";
 
 export type RequirementField =
-  | "name" | "dob" | "dobOrApproxAge" | "sex" | "mobile" | "mobileVerified" | "identityDocument" | "address" | "emergencyContact";
+  | "name" | "dob" | "dobOrApproxAge" | "sex" | "mobile" | "mobileVerified" | "identityDocument" | "address" | "emergencyContact"
+  | "serviceLocation" | "representative" | "travelDocument";
 
 export interface CompletenessRecord extends PatientRecord {
   address?: { governorate?: string; locality?: string; line?: string };
@@ -55,7 +77,13 @@ export interface CompletenessAssessment {
 
 const nonEmpty = (s?: string) => typeof s === "string" && s.trim().length > 0;
 
-const CHECKS: Record<RequirementField, (r: CompletenessRecord) => boolean> = {
+export interface CompletenessRecordExtended extends CompletenessRecord {
+  serviceLocation?: { country?: string; line?: string; locality?: string };
+  representative?: { name?: string; relationship?: string; authorityType?: string };
+  travelDocument?: { type?: string; number?: string; issuingCountry?: string };
+}
+
+const CHECKS: Record<RequirementField, (r: CompletenessRecordExtended) => boolean> = {
   name: (r) => nonEmpty(r.nameAr) || nonEmpty(r.nameEn),
   dob: (r) => parseIsoDate(r.dob) !== null,
   dobOrApproxAge: (r) => parseIsoDate(r.dob) !== null || (typeof r.approxAgeYears === "number" && r.approxAgeYears >= 0 && r.approxAgeYears <= 120),
@@ -65,13 +93,16 @@ const CHECKS: Record<RequirementField, (r: CompletenessRecord) => boolean> = {
   identityDocument: (r) => (nonEmpty(r.nationalId) && nonEmpty(r.nationalIdCountry)) || (nonEmpty(r.passportNo) && nonEmpty(r.passportCountry)),
   address: (r) => !!r.address && (nonEmpty(r.address.governorate) || nonEmpty(r.address.locality) || nonEmpty(r.address.line)),
   emergencyContact: (r) => !!r.emergencyContact && (nonEmpty(r.emergencyContact.phoneE164) || nonEmpty(r.emergencyContact.name)),
+  serviceLocation: (r) => !!r.serviceLocation && (nonEmpty(r.serviceLocation.line) || nonEmpty(r.serviceLocation.locality)),
+  representative: (r) => !!r.representative && nonEmpty(r.representative.name) && nonEmpty(r.representative.relationship),
+  travelDocument: (r) => !!r.travelDocument && nonEmpty(r.travelDocument.number) && nonEmpty(r.travelDocument.issuingCountry),
 };
 
-export function hasField(r: CompletenessRecord, f: RequirementField): boolean {
+export function hasField(r: CompletenessRecordExtended, f: RequirementField): boolean {
   return CHECKS[f](r);
 }
 
-const missing = (r: CompletenessRecord, fields: RequirementField[]) => [...new Set(fields)].filter((f) => !CHECKS[f](r));
+const missing = (r: CompletenessRecordExtended, fields: RequirementField[]) => [...new Set(fields)].filter((f) => !CHECKS[f](r));
 
 const LEVEL_ORDER: RegistrationLevel[] = ["L1", "L2", "L3", "L4"];
 
@@ -124,14 +155,72 @@ export const DEFAULT_ONBOARDING_POLICIES: Record<Vertical, VerticalOnboardingPol
     levels: { L1: ["name", "mobile"], L2: ["dob", "sex"], L3: ["identityDocument", "mobileVerified"], L4: ["address", "emergencyContact"] },
     workflows: { ...STANDARD_WORKFLOWS },
   },
+  dental: {
+    vertical: "dental", defaultWorkflow: "standard",
+    levels: { L1: ["name", "mobile"], L2: ["dob", "sex"], L3: ["identityDocument", "mobileVerified"], L4: ["address", "emergencyContact"] },
+    workflows: {
+      ...STANDARD_WORKFLOWS,
+      walk_in_quick: { patientRequired: true, requiredLevel: "L1" },
+      guardian_dependent: { patientRequired: true, requiredFields: ["name", "dobOrApproxAge", "representative"] },
+    },
+  },
+  nurse: {
+    vertical: "nurse", defaultWorkflow: "home_visit",
+    levels: { L1: ["name", "dobOrApproxAge", "serviceLocation"], L2: ["mobile", "sex"], L3: ["identityDocument", "mobileVerified", "emergencyContact"], L4: ["address"] },
+    workflows: {
+      ...STANDARD_WORKFLOWS,
+      home_visit: { patientRequired: true, requiredFields: ["name", "dobOrApproxAge", "serviceLocation"] },
+      guardian_dependent: { patientRequired: true, requiredFields: ["name", "dobOrApproxAge", "representative", "serviceLocation"] },
+    },
+  },
 };
+
+/** Mode → workflow hint for assessCompleteness. */
+export const REGISTRATION_MODE_WORKFLOW: Record<RegistrationMode, string> = {
+  A_QUICK_LOCAL: "walk_in_quick",
+  B_STANDARD: "standard",
+  C_HIGH_ASSURANCE: "high_assurance",
+  D_TEMPORARY_UNKNOWN: "emergency",
+  E_AUTHORIZED_REPRESENTATIVE: "guardian_dependent",
+  F_INTERNATIONAL: "international",
+  G_ANONYMOUS_RETAIL: "retail_otc",
+};
+
+/** Attach high-assurance / international workflows onto a policy without mutating the default table. */
+export function withRegistrationModes(policy: VerticalOnboardingPolicy): VerticalOnboardingPolicy {
+  return {
+    ...policy,
+    workflows: {
+      ...policy.workflows,
+      walk_in_quick: policy.workflows.walk_in_quick ?? { patientRequired: true, requiredLevel: "L1" },
+      high_assurance: { patientRequired: true, requiredLevel: "L3" },
+      international: { patientRequired: true, requiredFields: ["name", "dob", "travelDocument"] },
+      guardian_dependent: policy.workflows.guardian_dependent ?? {
+        patientRequired: true,
+        requiredFields: ["name", "dobOrApproxAge", "representative"],
+      },
+      retail_otc: policy.workflows.retail_otc ?? { patientRequired: false },
+      emergency: policy.workflows.emergency ?? STANDARD_WORKFLOWS.emergency!,
+    },
+  };
+}
+
+export function assessRegistrationMode(
+  record: CompletenessRecordExtended,
+  vertical: Vertical,
+  mode: RegistrationMode,
+): CompletenessAssessment {
+  const base = DEFAULT_ONBOARDING_POLICIES[vertical];
+  const policy = withRegistrationModes(base);
+  return assessCompleteness(record, policy, REGISTRATION_MODE_WORKFLOW[mode]);
+}
 
 /**
  * Assesses a record against a vertical policy and workflow.
  * `blocking` = the workflow cannot proceed. It is false when no patient is required, and ALWAYS false for `neverBlocking` workflows (emergency).
  * `provisional` = a patient is needed but the requirement is not yet met and the workflow allows proceeding anyway.
  */
-export function assessCompleteness(record: CompletenessRecord, policy: VerticalOnboardingPolicy, workflow?: string): CompletenessAssessment {
+export function assessCompleteness(record: CompletenessRecordExtended, policy: VerticalOnboardingPolicy, workflow?: string): CompletenessAssessment {
   let level: AchievedLevel = "NONE";
   for (const l of LEVEL_ORDER) {
     if (missing(record, cumulative(policy, l)).length === 0) level = l; else break;
