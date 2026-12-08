@@ -48,7 +48,7 @@ Registration modes A–G map onto workflows via `assessRegistrationMode` / `with
 
 ## Changelog
 
-- **0.2.2** (8 Dec 2026): `EmpiRegistry` + `EmpiPersistence` contracts (master, provider-local mapping, document binding, challenge consume, merge lineage). Pure orchestration; products own DB. Vitest **250+**. Still no eKYC.
+- **0.2.3** (8 Dec 2026): registration field catalogue + versioned policy resolve (Mode G stripped non-pharmacy). Vitest **250**. Prior **0.2.2** (8 Dec 2026): `EmpiRegistry` + `EmpiPersistence` contracts (master, provider-local mapping, document binding, challenge consume, merge lineage). Pure orchestration; products own DB. Vitest **250+**. Still no eKYC.
 - **0.2.1** (8 Dec 2026): Linking authorization harden (caller LINK_AUTHORIZED ignored); assurance expiry/revocation; Mode G pharmacy-only.
 - **0.2.0** (8 Dec 2026): EMPI foundation — KUPID, IA0–IA4 assurance, linking authorization gates, registration modes A–G, dental/nurse onboarding policies, provider-link type contracts. Vitest **243/243**. Does not enable eKYC or change product persistence.
 - **0.1.1** (30 Nov 2026): consonant skeletons no longer decide the given name. When both records have a same-script name the given-name verdict uses it; a cross-script-only likeness is `partial` (human review), never `agree`. `firstNameFloor` 0.8 → 0.85 (Mohamed vs Mahmoud scored 0.804). Found by the Pharmacy integration (Omar vs Amr on one phone). Bench after the change: recall 0.9616, precision 0.9859, twins suggested 36/478, false merges 0.

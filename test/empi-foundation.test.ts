@@ -300,3 +300,69 @@ describe("EmpiRegistry persistence orchestration", () => {
     ).rejects.toMatchObject({ code: "DOCUMENT_CONFLICT" });
   });
 });
+
+describe("registration catalogue policy", () => {
+  it("strips Mode G outside pharmacy OTC and rejects branch assurance weaken", async () => {
+    const {
+      resolveRegistrationPolicy,
+      deriveEligibleRegistrationModes,
+    } = await import("../src/registration-catalogue.js");
+    const clinic = resolveRegistrationPolicy({
+      vertical: "clinic",
+      workflow: "standard",
+      slices: [
+        {
+          version: "1",
+          effectiveFrom: "2026-01-01",
+          layer: "REGULATORY_CLINICAL_SAFETY",
+          requiredFields: ["legalName", "dateOfBirth"],
+          allowedModes: ["A_QUICK_LOCAL", "B_STANDARD", "C_HIGH_ASSURANCE", "G_ANONYMOUS_RETAIL"],
+        },
+        {
+          version: "1",
+          effectiveFrom: "2026-01-01",
+          layer: "VERTICAL",
+          allowedModes: ["A_QUICK_LOCAL", "B_STANDARD", "C_HIGH_ASSURANCE", "G_ANONYMOUS_RETAIL"],
+        },
+      ],
+    });
+    expect(clinic.allowedModes).not.toContain("G_ANONYMOUS_RETAIL");
+    const denied = deriveEligibleRegistrationModes({
+      vertical: "clinic",
+      workflow: "standard",
+      policy: clinic,
+      requestedMode: "G_ANONYMOUS_RETAIL",
+    });
+    expect(denied.selected).toBeNull();
+    expect(denied.rejectedReason).toBe("MODE_G_PHARMACY_ONLY");
+
+    const pharmacy = resolveRegistrationPolicy({
+      vertical: "pharmacy",
+      workflow: "retail_otc",
+      slices: [
+        {
+          version: "1",
+          effectiveFrom: "2026-01-01",
+          layer: "VERTICAL",
+          allowedModes: ["G_ANONYMOUS_RETAIL", "A_QUICK_LOCAL"],
+        },
+      ],
+    });
+    expect(pharmacy.allowedModes).toContain("G_ANONYMOUS_RETAIL");
+
+    expect(() =>
+      resolveRegistrationPolicy({
+        vertical: "clinic",
+        workflow: "standard",
+        slices: [
+          {
+            version: "1",
+            effectiveFrom: "2026-01-01",
+            layer: "BRANCH",
+            branchMayWeakenAssurance: true,
+          },
+        ],
+      }),
+    ).toThrow(/BRANCH_CANNOT_WEAKEN_ASSURANCE/);
+  });
+});
