@@ -17,10 +17,28 @@ export type AssuranceEvidenceKind =
   | "authoritative_electronic" // reserved; adapters stay disabled until authorized
   | "fraud_controls_passed";
 
+export interface AssuranceEvidenceRecord {
+  kind: AssuranceEvidenceKind;
+  /** ISO-8601 when evidence was verified (required for time-bound kinds). */
+  verifiedAt?: string;
+  /** ISO-8601 expiry; after this instant the evidence must not support high assurance. */
+  validUntil?: string;
+  /** When true, evidence is revoked and must not raise assurance. */
+  revoked?: boolean;
+  /** Provenance / source system id (opaque). */
+  source?: string;
+  /** Whether the evidence was bound to the account holder. */
+  holderBound?: boolean;
+}
+
 export interface AssuranceAssessmentInput {
-  /** Current best level already on the record (defaults IA0). */
+  /** Current best level already on the record (defaults IA0). Never trust alone after expiry. */
   current?: IdentityAssuranceLevel;
   evidence: AssuranceEvidenceKind[];
+  /** Structured evidence with validity — preferred over bare kinds when present. */
+  evidenceRecords?: AssuranceEvidenceRecord[];
+  /** Evaluation time (ISO); defaults to now. */
+  asOf?: string;
   /** When true, conflicting verified docs force downgrade consideration by the caller. */
   conflictingVerifiedEvidence?: boolean;
 }
@@ -30,6 +48,8 @@ export interface AssuranceAssessment {
   reasons: string[];
   /** True when evidence includes only channel/account control without documentary proof. */
   legalIdentityNotEstablished: boolean;
+  /** Evidence kinds that were ignored because expired or revoked. */
+  ignoredEvidence?: AssuranceEvidenceKind[];
 }
 
 const ORDER: IdentityAssuranceLevel[] = ["IA0", "IA1", "IA2", "IA3", "IA4"];
@@ -43,17 +63,58 @@ export function maxAssurance(a: IdentityAssuranceLevel, b: IdentityAssuranceLeve
 }
 
 /**
+ * Active (non-revoked, non-expired) evidence kinds at `asOfIso`.
+ * Pure: when `asOfIso` is omitted, expiry is not evaluated (revocation still applies).
+ */
+export function activeEvidenceKinds(
+  kinds: AssuranceEvidenceKind[],
+  records: AssuranceEvidenceRecord[] | undefined,
+  asOfIso?: string,
+): { active: AssuranceEvidenceKind[]; ignored: AssuranceEvidenceKind[] } {
+  const asOf = asOfIso ? Date.parse(asOfIso) : Number.NaN;
+  const ignored: AssuranceEvidenceKind[] = [];
+  if (!records?.length) return { active: [...kinds], ignored };
+  const activeFromRecords: AssuranceEvidenceKind[] = [];
+  for (const r of records) {
+    if (r.revoked) {
+      ignored.push(r.kind);
+      continue;
+    }
+    const until = r.validUntil ? Date.parse(r.validUntil) : Number.NaN;
+    if (Number.isFinite(asOf) && Number.isFinite(until) && until <= asOf) {
+      ignored.push(r.kind);
+      continue;
+    }
+    activeFromRecords.push(r.kind);
+  }
+  // Bare kinds without a record are still accepted (legacy callers); records that expired are dropped.
+  const recorded = new Set(records.map((r) => r.kind));
+  const bare = kinds.filter((k) => !recorded.has(k));
+  return { active: [...new Set([...activeFromRecords, ...bare])], ignored };
+}
+
+/**
  * Pure assessment from evidence kinds. Does not invent government verification.
  * `authoritative_electronic` alone does not raise to IA4 without holder verification / fraud controls.
+ * Expired or revoked evidence records do not support high-assurance actions; historical IA3/IA4
+ * on `current` is not preserved solely because the account later authenticated (IA2).
  */
 export function assessAssurance(input: AssuranceAssessmentInput): AssuranceAssessment {
   const reasons: string[] = [];
-  const set = new Set(input.evidence);
-  let level: IdentityAssuranceLevel = input.current ?? "IA0";
+  const { active, ignored } = activeEvidenceKinds(input.evidence, input.evidenceRecords, input.asOf);
+  const set = new Set(active);
+  // Do not carry forward high assurance from `current` without fresh documentary evidence.
+  let level: IdentityAssuranceLevel = "IA0";
+  const prior = input.current ?? "IA0";
+  if (assuranceRank(prior) >= assuranceRank("IA3") && !ignored.length && set.size === 0) {
+    // Explicit empty evidence with a claimed prior high level → downgrade; authentication alone is not enough.
+    reasons.push("prior_assurance_not_revalidated");
+  }
 
   if (set.size === 0) {
     reasons.push("no_evidence");
-    return { level: "IA0", reasons, legalIdentityNotEstablished: true };
+    if (ignored.length) reasons.push("evidence_expired_or_revoked");
+    return { level: "IA0", reasons, legalIdentityNotEstablished: true, ignoredEvidence: ignored.length ? ignored : undefined };
   }
 
   if (set.has("self_reported")) {
@@ -98,7 +159,8 @@ export function assessAssurance(input: AssuranceAssessmentInput): AssuranceAsses
     assuranceRank(level) < assuranceRank("IA3") ||
     (!strongDoc && !set.has("holder_verified_in_person"));
 
-  return { level, reasons, legalIdentityNotEstablished };
+  if (ignored.length) reasons.push("evidence_expired_or_revoked");
+  return { level, reasons, legalIdentityNotEstablished, ignoredEvidence: ignored.length ? ignored : undefined };
 }
 
 /** Operation policies: minimum assurance before a sensitive identity action. */

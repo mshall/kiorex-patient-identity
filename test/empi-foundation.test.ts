@@ -59,7 +59,37 @@ describe("assurance", () => {
     expect(r.level).toBe("IA1");
     expect(r.reasons).toContain("conflicting_verified_evidence");
   });
+
+  it("expired or revoked documentary evidence does not keep IA3+", () => {
+    const expired = assessAssurance({
+      evidence: ["document_authenticated", "account_authenticated"],
+      evidenceRecords: [
+        { kind: "document_authenticated", verifiedAt: "2024-01-01T00:00:00Z", validUntil: "2025-01-01T00:00:00Z" },
+        { kind: "account_authenticated", verifiedAt: "2026-12-01T00:00:00Z" },
+      ],
+      asOf: "2026-12-08T00:00:00Z",
+      current: "IA3",
+    });
+    expect(expired.level).toBe("IA2");
+    expect(expired.ignoredEvidence).toContain("document_authenticated");
+    expect(expired.legalIdentityNotEstablished).toBe(true);
+
+    const revoked = assessAssurance({
+      evidence: ["document_examined", "holder_verified_in_person", "fraud_controls_passed"],
+      evidenceRecords: [
+        { kind: "document_examined", revoked: true },
+        { kind: "holder_verified_in_person" },
+        { kind: "fraud_controls_passed" },
+      ],
+    });
+    expect(assuranceRankSafe(revoked.level)).toBeLessThan(assuranceRankSafe("IA4"));
+    expect(revoked.ignoredEvidence).toContain("document_examined");
+  });
 });
+
+function assuranceRankSafe(level: "IA0" | "IA1" | "IA2" | "IA3" | "IA4"): number {
+  return ["IA0", "IA1", "IA2", "IA3", "IA4"].indexOf(level);
+}
 
 describe("linking authorization gate", () => {
   it("never grants clinical access from identity match alone", () => {
@@ -99,13 +129,55 @@ describe("linking authorization gate", () => {
     expect(r.state).toBe("LINK_AUTHORIZED");
     expect(r.mayGrantClinicalAccess).toBe(false);
   });
+
+  it("ignores caller-supplied LINK_AUTHORIZED and still requires verified match + IA3", () => {
+    const forged = evaluateLinkingAuthorization({
+      matchOutcome: "POSSIBLE_MATCH",
+      resolutionState: "LINK_AUTHORIZED",
+      assurance: "IA4",
+      linkingAuthorized: true,
+      centralMatchingPermitted: true,
+    });
+    expect(forged.mayCreateProviderPatientLink).toBe(false);
+    expect(forged.blockers).toContain("caller_supplied_link_state_ignored");
+    expect(forged.blockers).toContain("probabilistic_match_insufficient");
+
+    const conflict = evaluateLinkingAuthorization({
+      matchOutcome: "CONFLICT",
+      resolutionState: "LINK_AUTHORIZED",
+      assurance: "IA4",
+      linkingAuthorized: true,
+      centralMatchingPermitted: true,
+    });
+    expect(conflict.mayCreateProviderPatientLink).toBe(false);
+    expect(conflict.state).toBe("CONFLICT_DETECTED");
+    expect(conflict.blockers).toContain("identity_conflict");
+  });
+
+  it("verified match without IA3 cannot link", () => {
+    const r = evaluateLinkingAuthorization({
+      matchOutcome: "VERIFIED_EXISTING",
+      assurance: "IA2",
+      linkingAuthorized: true,
+      centralMatchingPermitted: true,
+    });
+    expect(r.mayCreateProviderPatientLink).toBe(false);
+    expect(r.blockers).toContain("verified_match_requires_ia3_for_cross_provider_link");
+  });
 });
 
 describe("registration modes", () => {
-  it("Mode G anonymous retail never requires a patient", () => {
+  it("Mode G anonymous retail never requires a patient on pharmacy", () => {
     const r = assessRegistrationMode({}, "pharmacy", "G_ANONYMOUS_RETAIL");
     expect(r.blocking).toBe(false);
     expect(r.missingRequired).toEqual([]);
+  });
+
+  it("Mode G is refused outside pharmacy (not a general identity bypass)", () => {
+    for (const v of ["clinic", "lab", "radiology", "dental", "nurse", "kiorex"] as const) {
+      const r = assessRegistrationMode({}, v, "G_ANONYMOUS_RETAIL");
+      expect(r.blocking, v).toBe(true);
+    }
   });
 
   it("Mode D temporary/unknown never blocks care", () => {

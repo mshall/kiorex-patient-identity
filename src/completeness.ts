@@ -205,14 +205,39 @@ export function withRegistrationModes(policy: VerticalOnboardingPolicy): Vertica
   };
 }
 
+/**
+ * Server-side registration mode assessment.
+ * Mode G (anonymous retail) is eligible only for pharmacy; other verticals cannot use it as a bypass.
+ * Callers must not treat a client-chosen mode as authoritative without this check.
+ */
 export function assessRegistrationMode(
   record: CompletenessRecordExtended,
   vertical: Vertical,
   mode: RegistrationMode,
 ): CompletenessAssessment {
+  if (mode === "G_ANONYMOUS_RETAIL" && vertical !== "pharmacy") {
+    const base = DEFAULT_ONBOARDING_POLICIES[vertical];
+    const policy = withRegistrationModes(base);
+    const denied = assessCompleteness(record, policy, "standard");
+    return {
+      ...denied,
+      blocking: true,
+      provisional: false,
+      missingRequired: denied.missingRequired.length
+        ? denied.missingRequired
+        : (["name"] as RequirementField[]),
+    };
+  }
   const base = DEFAULT_ONBOARDING_POLICIES[vertical];
   const policy = withRegistrationModes(base);
   return assessCompleteness(record, policy, REGISTRATION_MODE_WORKFLOW[mode]);
+}
+
+/** True when Mode G may be offered for this product/workflow (pharmacy OTC only). */
+export function isAnonymousRetailEligible(vertical: Vertical, workflow?: string): boolean {
+  if (vertical !== "pharmacy") return false;
+  if (!workflow) return true;
+  return workflow === "retail_otc" || workflow === REGISTRATION_MODE_WORKFLOW.G_ANONYMOUS_RETAIL;
 }
 
 /**
