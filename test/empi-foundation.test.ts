@@ -45,8 +45,15 @@ describe("assurance", () => {
   });
 
   it("document examined + holder + fraud reaches IA4", () => {
+    const base = { verifiedAt: "2026-12-01T00:00:00Z", source: "staff:r1" };
     const r = assessAssurance({
-      evidence: ["document_examined", "holder_verified_in_person", "fraud_controls_passed"],
+      evidence: [],
+      evidenceRecords: [
+        { kind: "document_examined", ...base },
+        { kind: "holder_verified_in_person", holderBound: true, ...base },
+        { kind: "fraud_controls_passed", ...base },
+      ],
+      asOf: "2026-12-09T00:00:00Z",
     });
     expect(r.level).toBe("IA4");
   });
@@ -64,8 +71,8 @@ describe("assurance", () => {
     const expired = assessAssurance({
       evidence: ["document_authenticated", "account_authenticated"],
       evidenceRecords: [
-        { kind: "document_authenticated", verifiedAt: "2024-01-01T00:00:00Z", validUntil: "2025-01-01T00:00:00Z" },
-        { kind: "account_authenticated", verifiedAt: "2026-12-01T00:00:00Z" },
+        { kind: "document_authenticated", verifiedAt: "2024-01-01T00:00:00Z", validUntil: "2025-01-01T00:00:00Z", source: "s" },
+        { kind: "account_authenticated", verifiedAt: "2026-12-01T00:00:00Z", source: "s" },
       ],
       asOf: "2026-12-08T00:00:00Z",
       current: "IA3",
@@ -78,9 +85,10 @@ describe("assurance", () => {
       evidence: ["document_examined", "holder_verified_in_person", "fraud_controls_passed"],
       evidenceRecords: [
         { kind: "document_examined", revoked: true },
-        { kind: "holder_verified_in_person" },
-        { kind: "fraud_controls_passed" },
+        { kind: "holder_verified_in_person", verifiedAt: "2026-12-01T00:00:00Z", source: "s", holderBound: true },
+        { kind: "fraud_controls_passed", verifiedAt: "2026-12-01T00:00:00Z", source: "s" },
       ],
+      asOf: "2026-12-09T00:00:00Z",
     });
     expect(assuranceRankSafe(revoked.level)).toBeLessThan(assuranceRankSafe("IA4"));
     expect(revoked.ignoredEvidence).toContain("document_examined");
@@ -285,18 +293,18 @@ describe("EmpiRegistry persistence orchestration", () => {
     await reg.bindAuthoritativeDocument({
       documentId: "d1",
       kupid: a.kupid,
-      namespace: "EG_NID",
+      namespace: "EG:NATIONAL_ID",
       documentType: "NATIONAL_ID",
       valueBlindIndex: "hash1",
-    });
+    }, { level: "IA3", reasons: [], legalIdentityNotEstablished: false }, at);
     await expect(
       reg.bindAuthoritativeDocument({
         documentId: "d2",
         kupid: b.kupid,
-        namespace: "EG_NID",
+        namespace: "EG:NATIONAL_ID",
         documentType: "NATIONAL_ID",
         valueBlindIndex: "hash1",
-      }),
+      }, { level: "IA3", reasons: [], legalIdentityNotEstablished: false }, at),
     ).rejects.toMatchObject({ code: "DOCUMENT_CONFLICT" });
   });
 });
@@ -310,6 +318,7 @@ describe("registration catalogue policy", () => {
     const clinic = resolveRegistrationPolicy({
       vertical: "clinic",
       workflow: "standard",
+      asOf: "2026-12-09T00:00:00Z",
       slices: [
         {
           version: "1",
@@ -339,6 +348,7 @@ describe("registration catalogue policy", () => {
     const pharmacy = resolveRegistrationPolicy({
       vertical: "pharmacy",
       workflow: "retail_otc",
+      asOf: "2026-12-09T00:00:00Z",
       slices: [
         {
           version: "1",
@@ -354,6 +364,7 @@ describe("registration catalogue policy", () => {
       resolveRegistrationPolicy({
         vertical: "clinic",
         workflow: "standard",
+        asOf: "2026-12-09T00:00:00Z",
         slices: [
           {
             version: "1",

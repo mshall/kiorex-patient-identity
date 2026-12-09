@@ -1,6 +1,6 @@
 {
   "name": "@kiorex/patient-identity",
-  "version": "0.2.3",
+  "version": "0.3.0",
   "description": "Kiorex patient identity engine core (E10): KUPID, assurance levels, linking authorization gates, EmpiRegistry persistence contracts, registration modes A–G, Arabic/Latin matching, blind indexes, tokens, import planning, relationships. Pure TypeScript; no I/O, no database, no network, no framework.",
   "license": "UNLICENSED",
   "private": false,
@@ -33,6 +33,7 @@
     "lint": "tsc --noEmit",
     "test": "vitest run",
     "bench": "npm run build && node bench/run.mjs",
+    "pack:vendor": "npm run build && npm pack --pack-destination .",
     "pack:local": "npm run build && mkdir -p dist-pack && npm pack --pack-destination dist-pack"
   },
   "devDependencies": {

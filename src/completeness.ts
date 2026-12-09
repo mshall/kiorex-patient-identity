@@ -73,11 +73,20 @@ export interface CompletenessAssessment {
   missingRequired: RequirementField[];
   blocking: boolean;
   provisional: boolean;
+  /** True when an explicit workflow is not defined in the policy: always blocking (no silent fallback). */
+  unknownWorkflow?: boolean;
+  /** True when the policy tried to make a patientless workflow outside pharmacy retail_otc: always blocking. */
+  patientlessNotPermitted?: boolean;
 }
 
 const nonEmpty = (s?: string) => typeof s === "string" && s.trim().length > 0;
 
+/** Attested reasons a patient legitimately has no mobile of their own. Never satisfies mobileVerified. */
+export type NoMobileReason = "PATIENT_HAS_NONE" | "PATIENT_DECLINED" | "USES_CAREGIVER_PHONE";
+const NO_MOBILE_REASONS: readonly string[] = ["PATIENT_HAS_NONE", "PATIENT_DECLINED", "USES_CAREGIVER_PHONE"];
+
 export interface CompletenessRecordExtended extends CompletenessRecord {
+  noMobileReason?: NoMobileReason;
   serviceLocation?: { country?: string; line?: string; locality?: string };
   representative?: { name?: string; relationship?: string; authorityType?: string };
   travelDocument?: { type?: string; number?: string; issuingCountry?: string };
@@ -88,7 +97,7 @@ const CHECKS: Record<RequirementField, (r: CompletenessRecordExtended) => boolea
   dob: (r) => parseIsoDate(r.dob) !== null,
   dobOrApproxAge: (r) => parseIsoDate(r.dob) !== null || (typeof r.approxAgeYears === "number" && r.approxAgeYears >= 0 && r.approxAgeYears <= 120),
   sex: (r) => r.sex === "male" || r.sex === "female" || r.sex === "other",
-  mobile: (r) => nonEmpty(r.mobileE164),
+  mobile: (r) => nonEmpty(r.mobileE164) || (typeof r.noMobileReason === "string" && NO_MOBILE_REASONS.includes(r.noMobileReason)),
   mobileVerified: (r) => nonEmpty(r.mobileE164) && r.mobileVerified === true,
   identityDocument: (r) => (nonEmpty(r.nationalId) && nonEmpty(r.nationalIdCountry)) || (nonEmpty(r.passportNo) && nonEmpty(r.passportCountry)),
   address: (r) => !!r.address && (nonEmpty(r.address.governorate) || nonEmpty(r.address.locality) || nonEmpty(r.address.line)),
@@ -121,7 +130,7 @@ export const DEFAULT_ONBOARDING_POLICIES: Record<Vertical, VerticalOnboardingPol
   clinic: {
     vertical: "clinic", defaultWorkflow: "standard",
     levels: { L1: ["name", "mobile"], L2: ["dob", "sex"], L3: ["identityDocument", "mobileVerified"], L4: ["address", "emergencyContact"] },
-    workflows: { ...STANDARD_WORKFLOWS, walk_in_quick: { patientRequired: true, requiredLevel: "L1" } },
+    workflows: { ...STANDARD_WORKFLOWS, walk_in_quick: { patientRequired: true, requiredFields: ["name"] } },
   },
   pharmacy: {
     vertical: "pharmacy", defaultWorkflow: "prescription_dispense",
@@ -160,7 +169,7 @@ export const DEFAULT_ONBOARDING_POLICIES: Record<Vertical, VerticalOnboardingPol
     levels: { L1: ["name", "mobile"], L2: ["dob", "sex"], L3: ["identityDocument", "mobileVerified"], L4: ["address", "emergencyContact"] },
     workflows: {
       ...STANDARD_WORKFLOWS,
-      walk_in_quick: { patientRequired: true, requiredLevel: "L1" },
+      walk_in_quick: { patientRequired: true, requiredFields: ["name"] },
       guardian_dependent: { patientRequired: true, requiredFields: ["name", "dobOrApproxAge", "representative"] },
     },
   },
@@ -192,14 +201,19 @@ export function withRegistrationModes(policy: VerticalOnboardingPolicy): Vertica
     ...policy,
     workflows: {
       ...policy.workflows,
-      walk_in_quick: policy.workflows.walk_in_quick ?? { patientRequired: true, requiredLevel: "L1" },
+      // Quick local registration never requires a phone: L1 minus mobile (clinical minimums like sex/age stay).
+      walk_in_quick: policy.workflows.walk_in_quick ?? {
+        patientRequired: true,
+        requiredFields: policy.levels.L1.filter((f) => f !== "mobile"),
+      },
       high_assurance: { patientRequired: true, requiredLevel: "L3" },
       international: { patientRequired: true, requiredFields: ["name", "dob", "travelDocument"] },
       guardian_dependent: policy.workflows.guardian_dependent ?? {
         patientRequired: true,
         requiredFields: ["name", "dobOrApproxAge", "representative"],
       },
-      retail_otc: policy.workflows.retail_otc ?? { patientRequired: false },
+      // Anonymous retail exists ONLY in the pharmacy policy. Never added for other verticals.
+      ...(policy.vertical === "pharmacy" ? { retail_otc: policy.workflows.retail_otc ?? { patientRequired: false } } : {}),
       emergency: policy.workflows.emergency ?? STANDARD_WORKFLOWS.emergency!,
     },
   };
@@ -236,7 +250,7 @@ export function assessRegistrationMode(
 /** True when Mode G may be offered for this product/workflow (pharmacy OTC only). */
 export function isAnonymousRetailEligible(vertical: Vertical, workflow?: string): boolean {
   if (vertical !== "pharmacy") return false;
-  if (!workflow) return true;
+  if (!workflow) return false;
   return workflow === "retail_otc" || workflow === REGISTRATION_MODE_WORKFLOW.G_ANONYMOUS_RETAIL;
 }
 
@@ -255,7 +269,16 @@ export function assessCompleteness(record: CompletenessRecordExtended, policy: V
     L3: missing(record, cumulative(policy, "L3")),
     L4: missing(record, cumulative(policy, "L4")),
   };
-  const rule: WorkflowRule = policy.workflows[workflow ?? policy.defaultWorkflow] ?? policy.workflows[policy.defaultWorkflow] ?? { patientRequired: true };
+  const name = workflow ?? policy.defaultWorkflow;
+  const found = Object.prototype.hasOwnProperty.call(policy.workflows, name) ? policy.workflows[name] : undefined;
+  if (!found) {
+    // No silent fallback to the default workflow for an explicit unknown name.
+    return { level, missingFor, missingRequired: missing(record, cumulative(policy, "L1")), blocking: true, provisional: false, unknownWorkflow: true };
+  }
+  const rule: WorkflowRule = found;
+  if (!rule.patientRequired && !(policy.vertical === "pharmacy" && name === REGISTRATION_MODE_WORKFLOW.G_ANONYMOUS_RETAIL)) {
+    return { level, missingFor, missingRequired: missing(record, cumulative(policy, "L1")), blocking: true, provisional: false, patientlessNotPermitted: true };
+  }
   if (!rule.patientRequired) return { level, missingFor, missingRequired: [], blocking: false, provisional: false };
   const need = rule.requiredFields ?? cumulative(policy, rule.requiredLevel ?? "L1");
   const missingRequired = missing(record, need);

@@ -48,6 +48,7 @@ Registration modes A–G map onto workflows via `assessRegistrationMode` / `with
 
 ## Changelog
 
+- **0.3.0** (9 Dec 2026, V4.1 Phase B): fail-closed assurance (bare kinds cap at IA2, trusted `asOf`, provenance/holder/subject checks); policy resolution with `asOf`, intersecting layers, ambiguity rejection, no `retail_otc` outside pharmacy, no silent unknown-workflow fallback, no-phone quick registration; EmpiPersistence lifecycle (unlink, revoke document, maker-checker merge/unmerge, bound challenge). Breaking: `resolveRegistrationPolicy` requires `asOf`; `bindAuthoritativeDocument` requires IA3 evidence; `mergeMasters` requires approval. Vitest **303**.
 - **0.2.3** (8 Dec 2026): registration field catalogue + versioned policy resolve (Mode G stripped non-pharmacy). Vitest **250**. Prior **0.2.2** (8 Dec 2026): `EmpiRegistry` + `EmpiPersistence` contracts (master, provider-local mapping, document binding, challenge consume, merge lineage). Pure orchestration; products own DB. Vitest **250+**. Still no eKYC.
 - **0.2.1** (8 Dec 2026): Linking authorization harden (caller LINK_AUTHORIZED ignored); assurance expiry/revocation; Mode G pharmacy-only.
 - **0.2.0** (8 Dec 2026): EMPI foundation — KUPID, IA0–IA4 assurance, linking authorization gates, registration modes A–G, dental/nurse onboarding policies, provider-link type contracts. Vitest **243/243**. Does not enable eKYC or change product persistence.

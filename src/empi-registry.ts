@@ -12,7 +12,7 @@ import {
   type IdentityResolutionState,
   type LinkingAuthorizationInput,
 } from "./resolution.js";
-import type { IdentityAssuranceLevel } from "./assurance.js";
+import { assuranceRank, type AssuranceAssessment, type IdentityAssuranceLevel } from "./assurance.js";
 import type { MatchOutcome } from "./matching.js";
 
 export type EmpiMasterRecord = {
@@ -29,6 +29,9 @@ export type EmpiProviderLocalMapping = {
   localPatientRef: string;
   status: "ACTIVE" | "REVOKED" | "SUSPENDED";
   linkedAt: string;
+  revokedAt?: string;
+  revokeReason?: string;
+  revokedBy?: string;
   assuranceAtLink: IdentityAssuranceLevel;
   matchOutcome: MatchOutcome;
   resolutionState: IdentityResolutionState;
@@ -46,6 +49,32 @@ export type EmpiDocumentBinding = {
   revokedAt?: string;
 };
 
+export type EmpiMergeApproval = { operatorRef: string; approverRef: string; reason: string };
+
+export type EmpiMergeLineage = {
+  mergeId: string;
+  sourceKupid: string;
+  survivorKupid: string;
+  at: string;
+  operatorRef: string;
+  approverRef: string;
+  reason: string;
+  undoneAt?: string;
+  undoneBy?: string;
+  undoReason?: string;
+};
+
+/** Audit entries carry opaque refs only: never names, phones or national ids. */
+export type EmpiAuditEntry = {
+  at: string;
+  action: string;
+  kupid?: string;
+  refId?: string;
+  operatorRef?: string;
+  approverRef?: string;
+  reason?: string;
+};
+
 export type EmpiChallenge = {
   challengeId: string;
   kupid: string;
@@ -53,6 +82,8 @@ export type EmpiChallenge = {
   purpose: string;
   audience: string;
   expiresAt: string;
+  /** Hash of the one-time secret. The raw secret is never stored. */
+  tokenHash?: string;
   consumedAt?: string;
   revokedAt?: string;
 };
@@ -72,8 +103,23 @@ export interface EmpiPersistence {
   insertChallenge(row: EmpiChallenge): Promise<void>;
   /** Atomic consume: returns false if already consumed/expired/revoked. */
   consumeChallenge(challengeId: string, at: string): Promise<boolean>;
-  /** Merge lineage: source → survivor; source status MERGED. */
-  markMerged(source: string, survivor: string, at: string): Promise<void>;
+  getMapping(mappingId: string): Promise<EmpiProviderLocalMapping | null>;
+  /** Mapping for the local record that is ACTIVE or SUSPENDED (used to refuse silent relink of a suspended record). */
+  findOpenMapping(orgRef: string, localPatientRef: string): Promise<EmpiProviderLocalMapping | null>;
+  /** Conditional ACTIVE|SUSPENDED → REVOKED. Returns false when it was not revocable. */
+  revokeMapping(mappingId: string, at: string, reason: string, operatorRef: string): Promise<boolean>;
+  /** Conditional revoke of a document binding; frees the namespace+value for another master. */
+  revokeDocument(documentId: string, at: string): Promise<boolean>;
+  getDocumentById(documentId: string): Promise<EmpiDocumentBinding | null>;
+  /**
+   * Atomic merge: both masters must be ACTIVE at commit time (conditional update / row locks), source becomes
+   * MERGED, lineage row written. Throws EmpiInvariantError MERGE_*_INACTIVE when not satisfied.
+   */
+  merge(lineage: EmpiMergeLineage): Promise<void>;
+  /** Atomic compensation: lineage not yet undone and source still MERGED into that survivor. False otherwise. */
+  unmerge(mergeId: string, at: string, operatorRef: string, reason: string): Promise<boolean>;
+  getLineage(mergeId: string): Promise<EmpiMergeLineage | null>;
+  appendAudit(entry: EmpiAuditEntry): Promise<void>;
 }
 
 export class EmpiInvariantError extends Error {
@@ -85,12 +131,16 @@ export class EmpiInvariantError extends Error {
   }
 }
 
-/** In-memory store for fixture tests — not for production. */
+const nonBlank = (v?: string) => typeof v === "string" && v.trim().length > 0;
+
+/** In-memory store for fixture tests, not for production. Mirrors the DB constraints of a durable store. */
 export class InMemoryEmpiPersistence implements EmpiPersistence {
   masters = new Map<string, EmpiMasterRecord>();
   mappings = new Map<string, EmpiProviderLocalMapping>();
   documents = new Map<string, EmpiDocumentBinding>();
   challenges = new Map<string, EmpiChallenge>();
+  lineage = new Map<string, EmpiMergeLineage>();
+  audit: EmpiAuditEntry[] = [];
 
   async getMaster(kupid: string) {
     return this.masters.get(kupid) ?? null;
@@ -105,9 +155,20 @@ export class InMemoryEmpiPersistence implements EmpiPersistence {
     }
     return null;
   }
+  async findOpenMapping(orgRef: string, localPatientRef: string) {
+    for (const m of this.mappings.values()) {
+      if (m.orgRef === orgRef && m.localPatientRef === localPatientRef && (m.status === "ACTIVE" || m.status === "SUSPENDED")) return m;
+    }
+    return null;
+  }
+  async getMapping(mappingId: string) {
+    return this.mappings.get(mappingId) ?? null;
+  }
   async insertMapping(row: EmpiProviderLocalMapping) {
-    const existing = await this.getActiveMapping(row.orgRef, row.localPatientRef);
-    if (existing) throw new EmpiInvariantError("LOCAL_ALREADY_MAPPED", "active mapping exists");
+    if (this.mappings.has(row.mappingId)) throw new EmpiInvariantError("MAPPING_EXISTS", "duplicate mapping id");
+    if (row.status !== "REVOKED" && (await this.findOpenMapping(row.orgRef, row.localPatientRef))) {
+      throw new EmpiInvariantError("LOCAL_ALREADY_MAPPED", "active or suspended mapping exists");
+    }
     this.mappings.set(row.mappingId, row);
   }
   async listMappingsForKupid(kupid: string) {
@@ -118,11 +179,32 @@ export class InMemoryEmpiPersistence implements EmpiPersistence {
     if (!m) throw new EmpiInvariantError("MAPPING_NOT_FOUND", "mapping missing");
     this.mappings.set(mappingId, { ...m, status: "SUSPENDED" });
   }
+  async revokeMapping(mappingId: string, at: string, reason: string, operatorRef: string) {
+    const m = this.mappings.get(mappingId);
+    if (!m || m.status === "REVOKED") return false;
+    this.mappings.set(mappingId, { ...m, status: "REVOKED", revokedAt: at, revokeReason: reason, revokedBy: operatorRef });
+    return true;
+  }
   async getDocument(namespace: string, valueBlindIndex: string) {
-    return this.documents.get(`${namespace}\0${valueBlindIndex}`) ?? null;
+    for (const d of this.documents.values()) {
+      if (d.namespace === namespace && d.valueBlindIndex === valueBlindIndex && !d.revokedAt) return d;
+    }
+    return null;
+  }
+  async getDocumentById(documentId: string) {
+    return this.documents.get(documentId) ?? null;
   }
   async insertDocument(row: EmpiDocumentBinding) {
-    this.documents.set(`${row.namespace}\0${row.valueBlindIndex}`, row);
+    if (this.documents.has(row.documentId)) throw new EmpiInvariantError("DOCUMENT_EXISTS", "duplicate document id");
+    const active = await this.getDocument(row.namespace, row.valueBlindIndex);
+    if (active && !row.revokedAt) throw new EmpiInvariantError("DOCUMENT_CONFLICT", "active binding exists for this document");
+    this.documents.set(row.documentId, row);
+  }
+  async revokeDocument(documentId: string, at: string) {
+    const d = this.documents.get(documentId);
+    if (!d || d.revokedAt) return false;
+    this.documents.set(documentId, { ...d, revokedAt: at });
+    return true;
   }
   async getChallenge(challengeId: string) {
     return this.challenges.get(challengeId) ?? null;
@@ -131,15 +213,34 @@ export class InMemoryEmpiPersistence implements EmpiPersistence {
     this.challenges.set(row.challengeId, row);
   }
   async consumeChallenge(challengeId: string, at: string) {
+    // Synchronous check-and-set: atomic within one event-loop turn (a DB store uses a conditional UPDATE).
     const ch = this.challenges.get(challengeId);
     if (!ch || ch.consumedAt || ch.revokedAt || ch.expiresAt <= at) return false;
     this.challenges.set(challengeId, { ...ch, consumedAt: at });
     return true;
   }
-  async markMerged(source: string, survivor: string, _at: string) {
-    const src = this.masters.get(source);
-    if (!src) throw new EmpiInvariantError("MASTER_NOT_FOUND", "source missing");
-    this.masters.set(source, { ...src, status: "MERGED", mergedIntoKupid: survivor });
+  async merge(l: EmpiMergeLineage) {
+    const src = this.masters.get(l.sourceKupid);
+    const dst = this.masters.get(l.survivorKupid);
+    if (!src || src.status !== "ACTIVE") throw new EmpiInvariantError("MERGE_SOURCE_INACTIVE", "source not active");
+    if (!dst || dst.status !== "ACTIVE") throw new EmpiInvariantError("MERGE_SURVIVOR_INACTIVE", "survivor not active");
+    this.masters.set(l.sourceKupid, { ...src, status: "MERGED", mergedIntoKupid: l.survivorKupid });
+    this.lineage.set(l.mergeId, l);
+  }
+  async unmerge(mergeId: string, at: string, operatorRef: string, reason: string) {
+    const l = this.lineage.get(mergeId);
+    if (!l || l.undoneAt) return false;
+    const src = this.masters.get(l.sourceKupid);
+    if (!src || src.status !== "MERGED" || src.mergedIntoKupid !== l.survivorKupid) return false;
+    this.masters.set(l.sourceKupid, { kupid: src.kupid, createdAt: src.createdAt, status: "ACTIVE" });
+    this.lineage.set(mergeId, { ...l, undoneAt: at, undoneBy: operatorRef, undoReason: reason });
+    return true;
+  }
+  async getLineage(mergeId: string) {
+    return this.lineage.get(mergeId) ?? null;
+  }
+  async appendAudit(entry: EmpiAuditEntry) {
+    this.audit.push(entry);
   }
 }
 
@@ -177,6 +278,10 @@ export class EmpiRegistry {
     if (gate.mayGrantClinicalAccess) {
       throw new EmpiInvariantError("CLINICAL_ACCESS_LEAK", "linking must never grant clinical access");
     }
+    const open = await this.store.findOpenMapping(input.orgRef, input.localPatientRef);
+    if (open && open.status === "SUSPENDED") {
+      throw new EmpiInvariantError("LOCAL_MAPPING_SUSPENDED", "suspended mapping must be revoked by an operator before relinking");
+    }
     const existing = await this.store.getActiveMapping(input.orgRef, input.localPatientRef);
     if (existing) {
       if (existing.kupid === input.kupid) return existing;
@@ -197,23 +302,57 @@ export class EmpiRegistry {
       resolutionState: gate.state,
     };
     await this.store.insertMapping(row);
+    await this.store.appendAudit({ at: input.at, action: "MAPPING_LINKED", kupid: input.kupid, refId: row.mappingId });
     return row;
   }
 
-  async bindAuthoritativeDocument(row: EmpiDocumentBinding): Promise<EmpiDocumentBinding> {
+  /** Operator unlink: revokes the mapping (history kept). Requires operator and reason. */
+  async unlinkLocal(input: { mappingId: string; at: string; operatorRef: string; reason: string }): Promise<void> {
+    if (!nonBlank(input.operatorRef) || !nonBlank(input.reason)) {
+      throw new EmpiInvariantError("OPERATOR_AND_REASON_REQUIRED", "operator and reason are required");
+    }
+    const m = await this.store.getMapping(input.mappingId);
+    if (!m) throw new EmpiInvariantError("MAPPING_NOT_FOUND", "mapping missing");
+    if (!(await this.store.revokeMapping(input.mappingId, input.at, input.reason, input.operatorRef))) {
+      throw new EmpiInvariantError("MAPPING_NOT_ACTIVE", "mapping is not revocable");
+    }
+    await this.store.appendAudit({ at: input.at, action: "MAPPING_UNLINKED", kupid: m.kupid, refId: input.mappingId, operatorRef: input.operatorRef, reason: input.reason });
+  }
+
+  /**
+   * Bind an authoritative document to a master. `evidence` MUST be an assessment computed server-side from
+   * trusted records (assessAssurance with a trusted clock); IA3 or higher is required.
+   */
+  async bindAuthoritativeDocument(row: EmpiDocumentBinding, evidence?: AssuranceAssessment, at = ""): Promise<EmpiDocumentBinding> {
     if (!isKupid(row.kupid)) throw new EmpiInvariantError("INVALID_KUPID", "kupid invalid");
+    if (!evidence || assuranceRank(evidence.level) < assuranceRank("IA3")) {
+      throw new EmpiInvariantError("DOCUMENT_ASSURANCE_TOO_LOW", "authoritative binding requires IA3 evidence");
+    }
+    if (!/^[A-Z]{2}:[A-Z0-9_]+$/.test(row.namespace) || !nonBlank(row.valueBlindIndex)) {
+      throw new EmpiInvariantError("DOCUMENT_NAMESPACE_INVALID", "namespace must be COUNTRY:DOCUMENT_TYPE");
+    }
+    const master = await this.store.getMaster(row.kupid);
+    if (!master || master.status !== "ACTIVE") throw new EmpiInvariantError("MASTER_NOT_ACTIVE", "master identity missing or not active");
     const prior = await this.store.getDocument(row.namespace, row.valueBlindIndex);
     if (prior && prior.kupid !== row.kupid && !prior.revokedAt) {
-      throw new EmpiInvariantError(
-        "DOCUMENT_CONFLICT",
-        "authoritative document already bound to another master",
-      );
+      throw new EmpiInvariantError("DOCUMENT_CONFLICT", "authoritative document already bound to another master");
     }
     if (prior && prior.kupid === row.kupid) return prior;
     await this.store.insertDocument(row);
+    await this.store.appendAudit({ at, action: "DOCUMENT_BOUND", kupid: row.kupid, refId: row.documentId });
     return row;
   }
 
+  async revokeDocumentBinding(documentId: string, at: string, by: { operatorRef: string; reason: string }): Promise<void> {
+    if (!nonBlank(by.operatorRef) || !nonBlank(by.reason)) {
+      throw new EmpiInvariantError("OPERATOR_AND_REASON_REQUIRED", "operator and reason are required");
+    }
+    const d = await this.store.getDocumentById(documentId);
+    if (!d || !(await this.store.revokeDocument(documentId, at))) throw new EmpiInvariantError("DOCUMENT_NOT_ACTIVE", "document binding not revocable");
+    await this.store.appendAudit({ at, action: "DOCUMENT_REVOKED", kupid: d.kupid, refId: documentId, operatorRef: by.operatorRef, reason: by.reason });
+  }
+
+  /** Legacy unbound consume (kept for compatibility). Prefer consumeBoundChallenge. */
   async consumeIdentityChallenge(challengeId: string, at: string): Promise<EmpiChallenge> {
     const ch = await this.store.getChallenge(challengeId);
     if (!ch) throw new EmpiInvariantError("CHALLENGE_NOT_FOUND", "challenge missing");
@@ -226,14 +365,66 @@ export class EmpiRegistry {
   }
 
   /**
-   * Soft-merge lineage only. Products must reconcile clinical/financial domains separately.
+   * Single-use consume bound to the intended person, org, purpose and audience. `at` MUST come from the
+   * server clock. Every failure (missing, wrong secret, wrong binding, expired, replayed, inactive master)
+   * throws the same CHALLENGE_INVALID so callers cannot enumerate; the atomic consume is the last step.
    */
-  async mergeMasters(source: string, survivor: string, at: string): Promise<void> {
+  async consumeBoundChallenge(
+    challengeId: string,
+    tokenHash: string,
+    expected: { kupid: string; orgRef: string; purpose: string; audience: string },
+    at: string,
+  ): Promise<EmpiChallenge> {
+    const invalid = () => new EmpiInvariantError("CHALLENGE_INVALID", "challenge invalid");
+    const ch = await this.store.getChallenge(challengeId);
+    if (!ch || !ch.tokenHash || ch.tokenHash !== tokenHash) throw invalid();
+    if (ch.kupid !== expected.kupid || ch.orgRef !== expected.orgRef || ch.purpose !== expected.purpose || ch.audience !== expected.audience) throw invalid();
+    if (ch.revokedAt || ch.consumedAt || ch.expiresAt <= at) throw invalid();
+    const master = await this.store.getMaster(ch.kupid);
+    if (!master || master.status !== "ACTIVE") throw invalid();
+    if (!(await this.store.consumeChallenge(challengeId, at))) throw invalid();
+    return { ...ch, consumedAt: at };
+  }
+
+  /**
+   * Maker-checker soft merge. Lineage is kept and reversible (unmergeMasters). Products reconcile clinical and
+   * financial domains separately under their owners.
+   */
+  async mergeMasters(source: string, survivor: string, at: string, approval?: EmpiMergeApproval): Promise<string> {
+    if (!approval || !nonBlank(approval.operatorRef) || !nonBlank(approval.approverRef) || !nonBlank(approval.reason) || approval.operatorRef === approval.approverRef) {
+      throw new EmpiInvariantError("MAKER_CHECKER_REQUIRED", "merge needs two distinct people and a reason");
+    }
     if (source === survivor) throw new EmpiInvariantError("MERGE_SAME", "cannot merge identity into itself");
-    const src = await this.store.getMaster(source);
-    const dst = await this.store.getMaster(survivor);
-    if (!src || src.status !== "ACTIVE") throw new EmpiInvariantError("MERGE_SOURCE_INACTIVE", "source not active");
-    if (!dst || dst.status !== "ACTIVE") throw new EmpiInvariantError("MERGE_SURVIVOR_INACTIVE", "survivor not active");
-    await this.store.markMerged(source, survivor, at);
+    const mergeId = `mrg_${source.slice(-12)}_${survivor.slice(-12)}_${at}`;
+    await this.store.merge({ mergeId, sourceKupid: source, survivorKupid: survivor, at, ...approval });
+    await this.store.appendAudit({ at, action: "MASTER_MERGED", kupid: source, refId: mergeId, operatorRef: approval.operatorRef, approverRef: approval.approverRef, reason: approval.reason });
+    return mergeId;
+  }
+
+  async unmergeMasters(mergeId: string, at: string, approval: EmpiMergeApproval): Promise<void> {
+    if (!nonBlank(approval.operatorRef) || !nonBlank(approval.approverRef) || !nonBlank(approval.reason) || approval.operatorRef === approval.approverRef) {
+      throw new EmpiInvariantError("MAKER_CHECKER_REQUIRED", "unmerge needs two distinct people and a reason");
+    }
+    const l = await this.store.getLineage(mergeId);
+    if (!l) throw new EmpiInvariantError("MERGE_NOT_UNDOABLE", "merge lineage missing");
+    if (!(await this.store.unmerge(mergeId, at, approval.operatorRef, approval.reason))) {
+      throw new EmpiInvariantError("MERGE_NOT_UNDOABLE", "merge already undone or state changed");
+    }
+    await this.store.appendAudit({ at, action: "MASTER_UNMERGED", kupid: l.sourceKupid, refId: mergeId, ...approval });
+  }
+
+  /** Follow the merge chain to the surviving master (cycle and depth guarded). */
+  async resolveSurvivor(kupid: string): Promise<string> {
+    const seen = new Set<string>();
+    let cur = kupid;
+    for (let i = 0; i < 32; i++) {
+      if (seen.has(cur)) throw new EmpiInvariantError("MERGE_CYCLE", "merge lineage contains a cycle");
+      seen.add(cur);
+      const m = await this.store.getMaster(cur);
+      if (!m) throw new EmpiInvariantError("MASTER_NOT_FOUND", "master missing");
+      if (m.status !== "MERGED" || !m.mergedIntoKupid) return cur;
+      cur = m.mergedIntoKupid;
+    }
+    throw new EmpiInvariantError("MERGE_CHAIN_TOO_DEEP", "merge chain too deep");
   }
 }

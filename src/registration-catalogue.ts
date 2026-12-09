@@ -3,7 +3,7 @@
  * Server derives eligible modes from product/workflow/policy — clients never pick Mode G freely.
  */
 import type { RegistrationMode, RequirementField, Vertical } from "./completeness.js";
-import { isAnonymousRetailEligible } from "./completeness.js";
+import { DEFAULT_ONBOARDING_POLICIES, isAnonymousRetailEligible, withRegistrationModes } from "./completeness.js";
 
 export type FieldVisibility = "SYSTEM" | "REQUIRED" | "VISIBLE" | "CONDITIONAL" | "HIDDEN";
 
@@ -105,7 +105,10 @@ export type PolicyLayer =
 
 export interface RegistrationPolicySlice {
   version: string;
+  /** ISO date/instant from which this slice applies (inclusive). Required and validated. */
   effectiveFrom: string;
+  /** Optional ISO date/instant after which the slice no longer applies (exclusive). */
+  effectiveUntil?: string;
   layer: PolicyLayer;
   /** Modes the layer permits (intersected across layers). */
   allowedModes?: RegistrationMode[];
@@ -150,18 +153,61 @@ const ALL_MODES: RegistrationMode[] = [
  * Resolve policy with precedence. Branch cannot weaken REGULATORY / MARKET assurance requirements.
  * Mode G is stripped unless vertical+workflow is anonymous-retail eligible.
  */
+function instant(v: unknown): number | null {
+  if (typeof v !== "string" || !/^\d{4}-\d{2}-\d{2}(T[\d:.]+(Z|[+-]\d{2}:?\d{2})?)?$/.test(v)) return null;
+  const t = Date.parse(v);
+  return Number.isFinite(t) ? t : null;
+}
+
+/**
+ * Resolve policy with precedence, deterministically at `asOf` (trusted server clock).
+ * - Slices not yet effective or past effectiveUntil are ignored.
+ * - Within one layer the slice with the latest effectiveFrom wins; two active slices with the same
+ *   effectiveFrom are ambiguous and rejected (never selected by array order).
+ * - Layers only ever narrow: allowed modes and accepted documents are INTERSECTED; required fields are unioned.
+ * - Mode G is stripped unless the vertical + workflow is anonymous-retail eligible.
+ * - Unknown workflows for the vertical are rejected.
+ */
 export function resolveRegistrationPolicy(input: {
   vertical: Vertical;
   workflow: string;
+  asOf: string;
   slices: RegistrationPolicySlice[];
 }): ResolvedRegistrationPolicy {
+  const asOf = instant(input.asOf);
+  if (asOf === null) throw new Error("POLICY_AS_OF_INVALID");
+  const base = DEFAULT_ONBOARDING_POLICIES[input.vertical];
+  if (!base || !Object.prototype.hasOwnProperty.call(withRegistrationModes(base).workflows, input.workflow)) {
+    throw new Error("UNKNOWN_WORKFLOW");
+  }
+
+  const activeByLayer = new Map<PolicyLayer, RegistrationPolicySlice[]>();
+  for (const s of input.slices) {
+    if (!LAYER_ORDER.includes(s.layer)) throw new Error("POLICY_SLICE_INVALID: layer");
+    const from = instant(s.effectiveFrom);
+    if (from === null || typeof s.version !== "string" || !s.version) throw new Error("POLICY_SLICE_INVALID");
+    let until: number | null = null;
+    if (s.effectiveUntil !== undefined) {
+      until = instant(s.effectiveUntil);
+      if (until === null || until <= from) throw new Error("POLICY_SLICE_INVALID: effectiveUntil");
+    }
+    if (from > asOf || (until !== null && until <= asOf)) continue;
+    const list = activeByLayer.get(s.layer) ?? [];
+    list.push(s);
+    activeByLayer.set(s.layer, list);
+  }
   const byLayer = new Map<PolicyLayer, RegistrationPolicySlice>();
-  for (const s of input.slices) byLayer.set(s.layer, s);
+  for (const [layer, list] of activeByLayer) {
+    const latest = Math.max(...list.map((s) => instant(s.effectiveFrom)!));
+    const top = list.filter((s) => instant(s.effectiveFrom) === latest);
+    if (top.length > 1) throw new Error(`POLICY_AMBIGUOUS: ${layer}`);
+    byLayer.set(layer, top[0]!);
+  }
 
   let allowedModes = [...ALL_MODES];
   const required = new Set<CatalogueFieldId>();
   const visible = new Set<CatalogueFieldId>();
-  let docs: string[] = ["NATIONAL_ID", "PASSPORT"];
+  let docs: string[] | null = null;
   const layersUsed: PolicyLayer[] = [];
   const versions: string[] = [];
 
@@ -170,26 +216,21 @@ export function resolveRegistrationPolicy(input: {
     if (!slice) continue;
     layersUsed.push(layer);
     versions.push(`${layer}@${slice.version}`);
-    if (slice.allowedModes) {
-      allowedModes = allowedModes.filter((m) => slice.allowedModes!.includes(m));
-    }
+    if (layer === "BRANCH" && slice.branchMayWeakenAssurance) throw new Error("BRANCH_CANNOT_WEAKEN_ASSURANCE");
+    if (slice.allowedModes) allowedModes = allowedModes.filter((m) => slice.allowedModes!.includes(m));
     for (const f of slice.requiredFields ?? []) required.add(f);
     for (const f of slice.visibleFields ?? []) visible.add(f);
-    if (slice.acceptedDocumentTypes) docs = [...slice.acceptedDocumentTypes];
-
-    // Branch cannot remove regulatory/market required fields or re-enable Mode G.
-    if (layer === "BRANCH") {
-      if (slice.branchMayWeakenAssurance) {
-        throw new Error("BRANCH_CANNOT_WEAKEN_ASSURANCE");
-      }
+    if (slice.acceptedDocumentTypes) {
+      const next = slice.acceptedDocumentTypes;
+      docs = docs === null ? [...new Set(next)] : docs.filter((d) => next.includes(d));
     }
   }
+  const acceptedDocs = docs ?? ["NATIONAL_ID", "PASSPORT"];
 
   if (!isAnonymousRetailEligible(input.vertical, input.workflow)) {
     allowedModes = allowedModes.filter((m) => m !== "G_ANONYMOUS_RETAIL");
   }
 
-  // System fields always present as SYSTEM visibility.
   const fieldVisibility = {} as Record<CatalogueFieldId, FieldVisibility>;
   for (const f of REGISTRATION_FIELD_CATALOGUE) {
     if (f.category === "SYSTEM") fieldVisibility[f.id] = "SYSTEM";
@@ -198,7 +239,6 @@ export function resolveRegistrationPolicy(input: {
     else if (f.category === "CONDITIONAL") fieldVisibility[f.id] = "CONDITIONAL";
     else fieldVisibility[f.id] = "HIDDEN";
   }
-
   for (const id of required) visible.add(id);
 
   return {
@@ -207,7 +247,7 @@ export function resolveRegistrationPolicy(input: {
     allowedModes,
     requiredFields: [...required],
     visibleFields: [...visible],
-    acceptedDocumentTypes: docs,
+    acceptedDocumentTypes: acceptedDocs,
     fieldVisibility,
   };
 }
@@ -219,7 +259,10 @@ export function deriveEligibleRegistrationModes(input: {
   policy: ResolvedRegistrationPolicy;
   requestedMode?: RegistrationMode;
 }): { eligible: RegistrationMode[]; selected: RegistrationMode | null; rejectedReason?: string } {
-  const eligible = input.policy.allowedModes;
+  // Independent re-check: never trust the supplied policy's mode list on its own.
+  const eligible = input.policy.allowedModes.filter(
+    (m) => ALL_MODES.includes(m) && (m !== "G_ANONYMOUS_RETAIL" || isAnonymousRetailEligible(input.vertical, input.workflow)),
+  );
   if (!input.requestedMode) return { eligible, selected: eligible[0] ?? null };
   if (!eligible.includes(input.requestedMode)) {
     return {
