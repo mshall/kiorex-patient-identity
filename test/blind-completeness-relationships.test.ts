@@ -35,7 +35,7 @@ describe("blindIndex", () => {
     const b = blockingKeys({ nameAr: "محمد علي حسن", dob: "1990-05-05" }, KEY);
     const c = blockingKeys({ nameEn: "Muhammad Aly Hasan", dob: "1990-02-02" }, KEY);
     const other = blockingKeys({ nameEn: "Karim Sami Nabil", dob: "1990-02-02" }, KEY);
-    expect(a.length).toBe(3);
+    expect(a.length).toBe(4); // 0.3.1 adds family + birth date
     expect(b.some((k) => a.includes(k))).toBe(true);
     expect(c.some((k) => a.includes(k))).toBe(true);
     expect(other.some((k) => a.includes(k))).toBe(false);

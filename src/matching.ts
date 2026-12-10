@@ -250,6 +250,24 @@ function compareNames(q: PatientRecord, c: PatientRecord, policy: MatchPolicy): 
   return best;
 }
 
+/** One letter missing, added, changed or two neighbours swapped. */
+function oneSlipApart(a: string, b: string): boolean {
+  const x = [...a], y = [...b];
+  if (a === b || Math.min(x.length, y.length) < 3 || Math.abs(x.length - y.length) > 1) return false;
+  let i = 0;
+  while (i < x.length && i < y.length && x[i] === y[i]) i++;
+  const rest = (m: number, n: number) => x.slice(m).join("") === y.slice(n).join("");
+  if (x.length !== y.length) return x.length > y.length ? rest(i + 1, i) : rest(i, i + 1);
+  return rest(i + 1, i + 1) || (x[i] === y[i + 1] && x[i + 1] === y[i] && rest(i + 2, i + 2));
+}
+
+/** True when two same-script names share the family name and their given names are one keying mistake apart. */
+function givenNameSlip(q: PatientRecord, c: PatientRecord): boolean {
+  const a = formsOf(q).current, b = formsOf(c).current;
+  return (["ar", "key"] as const).some((kind) => a[kind].some((x) => b[kind].some((y) =>
+    x.length > 1 && y.length > 1 && x[x.length - 1] === y[y.length - 1] && oneSlipApart(x[0]!, y[0]!))));
+}
+
 // ---------------------------------------------------------------------------------------------------------------------------
 // Attribute comparison
 // ---------------------------------------------------------------------------------------------------------------------------
@@ -443,7 +461,10 @@ export function matchRecords(query: PatientRecord, candidate: PatientRecord, pol
   if (nameResult === "missing") score = Math.min(score, policy.maxScoreWithoutName);
   if (givenNameMismatch) score = Math.min(score, policy.maxScoreOnGivenNameMismatch);
   score = round(score);
-  return { candidateId: cid, outcome: score >= policy.thresholds.possible ? "POSSIBLE_MATCH" : "NO_MATCH", score, reasons };
+  if (score >= policy.thresholds.possible) return { candidateId: cid, outcome: "POSSIBLE_MATCH", score, reasons };
+  // A mistyped given name with the same family name, exact birth date and sex goes to a person to decide. It can never verify or link by itself.
+  if (dobAgree && !sexDisagree && givenNameSlip(query, candidate)) return { candidateId: cid, outcome: "POSSIBLE_MATCH", score: policy.thresholds.possible, reasons };
+  return { candidateId: cid, outcome: "NO_MATCH", score, reasons };
 }
 
 /** Matches a query against every candidate and returns ALL results sorted best first (outcome rank, score, then candidateId). */

@@ -72,8 +72,9 @@ export function maskName(value: string | null | undefined): string | null {
 
 /**
  * Blocking keys for candidate retrieval over blind indexes (nid, passport, mobile, external ids, mrn and
- * name skeleton + birth year). A record is a candidate for a query when they share at least one key. The name key is
- * `first skeleton | last skeleton | birth year`: robust to vowel spelling variants, NOT to consonant typos (use the other keys too).
+ * name skeleton + birth year, family skeleton + full birth date). A record is a candidate for a query when they share at least one key. The first name key is
+ * `first skeleton | last skeleton | birth year`: robust to vowel spelling variants, NOT to consonant typos. `last skeleton | birth date` still retrieves the
+ * record when the given name was mistyped; matching then decides, and sends such a case to review only.
  */
 export function blockingKeys(r: PatientRecord, key: string | Buffer): string[] {
   const keys: string[] = [];
@@ -84,9 +85,11 @@ export function blockingKeys(r: PatientRecord, key: string | Buffer): string[] {
   for (const e of r.externalIds ?? []) if (e.system && e.value) push(blindIndex(`${e.system}|${e.value}`, key, "extid"));
   const year = /^(\d{4})/.exec(r.dob ?? "")?.[1];
   if (year) {
+    const day = /^\d{4}-\d{2}-\d{2}/.exec(r.dob ?? "")?.[0];
     for (const name of [r.nameAr, r.nameEn]) {
       if (!name) continue;
       const sk = hasArabicLetters(name) ? arabicSkeletonTokens(normalizeArabicName(name, { stripPrefixes: true })) : latinSkeletonTokens(name);
+      if (sk.length >= 2 && day) push(blindIndex(`${sk[sk.length - 1]}|${day}`, key, "namekey"));
       if (sk.length >= 2) push(blindIndex(`${sk[0]}|${sk[sk.length - 1]}|${year}`, key, "namekey"));
       else if (sk.length === 1) push(blindIndex(`${sk[0]}|${year}`, key, "namekey"));
     }
