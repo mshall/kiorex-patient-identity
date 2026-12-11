@@ -19,3 +19,14 @@ describe("a mistyped given name (V4.3 section 19)", () => {
     expect(matchRecords({ nameAr: "كريم محمود حسن السيد", dob: "1985-03-07", sex: "male" }, stored).outcome).toBe("NO_MATCH");
   });
 });
+
+describe("a slip in the Latin spelling or in the spacing (D-QUAL-01)", () => {
+  const latin: PatientRecord = { id: "p2", nameEn: "Hesham Amr Elmasry", dob: "1947-04-01", sex: "male" };
+  it.each(["Hseham Amr Elmasry", "Heshm Amr Elmasry", "HeshamAmr Elmasry", "Hesham AmrElmasry", "Hesham mr Elmasry"])("sends %s to review, never verified", (nameEn) => {
+    expect(matchRecords({ nameEn, dob: "1947-04-01", sex: "male" }, latin).outcome).toBe("POSSIBLE_MATCH");
+    expect(matchRecords({ nameEn, dob: "1947-04-02", sex: "male" }, latin).outcome).toBe("NO_MATCH");
+  });
+  it("does not raise it for a clearly different given name", () => {
+    expect(matchRecords({ nameEn: "Karim Amr Elmasry", dob: "1947-04-01", sex: "male" }, latin).outcome).toBe("NO_MATCH");
+  });
+});

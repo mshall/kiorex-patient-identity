@@ -48,6 +48,7 @@ Registration modes A–G map onto workflows via `assessRegistrationMode` / `with
 
 ## Changelog
 
+- **0.3.2** (11 Dec 2026): review also catches a one-letter slip in a Latin spelling, a slip in the middle name and a missing space (same exact birth date, no sex conflict). Never verifies or links.
 - **0.3.1** (10 Dec 2026, V4.3 section 19): a given name mistyped by one letter is retrieved (extra blocking key: family skeleton + full birth date) and, with the same family name, exact birth date and no sex conflict, goes to review (`POSSIBLE_MATCH`). It never verifies or links by itself. Vitest **308**.
 - **0.3.0** (9 Dec 2026, V4.1 Phase B): fail-closed assurance (bare kinds cap at IA2, trusted `asOf`, provenance/holder/subject checks); policy resolution with `asOf`, intersecting layers, ambiguity rejection, no `retail_otc` outside pharmacy, no silent unknown-workflow fallback, no-phone quick registration; EmpiPersistence lifecycle (unlink, revoke document, maker-checker merge/unmerge, bound challenge). Breaking: `resolveRegistrationPolicy` requires `asOf`; `bindAuthoritativeDocument` requires IA3 evidence; `mergeMasters` requires approval. Vitest **303**.
 - **0.2.3** (8 Dec 2026): registration field catalogue + versioned policy resolve (Mode G stripped non-pharmacy). Vitest **250**. Prior **0.2.2** (8 Dec 2026): `EmpiRegistry` + `EmpiPersistence` contracts (master, provider-local mapping, document binding, challenge consume, merge lineage). Pure orchestration; products own DB. Vitest **250+**. Still no eKYC.

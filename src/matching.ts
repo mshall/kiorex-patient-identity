@@ -261,11 +261,30 @@ function oneSlipApart(a: string, b: string): boolean {
   return rest(i + 1, i + 1) || (x[i] === y[i + 1] && x[i + 1] === y[i] && rest(i + 2, i + 2));
 }
 
-/** True when two same-script names share the family name and their given names are one keying mistake apart. */
-function givenNameSlip(q: PatientRecord, c: PatientRecord): boolean {
-  const a = formsOf(q).current, b = formsOf(c).current;
-  return (["ar", "key"] as const).some((kind) => a[kind].some((x) => b[kind].some((y) =>
-    x.length > 1 && y.length > 1 && x[x.length - 1] === y[y.length - 1] && oneSlipApart(x[0]!, y[0]!))));
+/** The name as written, per script: normalized Arabic tokens, and lower-case Latin tokens (not the sound keys, which hide a keying slip). */
+function spellings(r: PatientRecord): { ar: string[][]; latin: string[][] } {
+  const out = { ar: [] as string[][], latin: [] as string[][] };
+  for (const name of [r.nameAr, r.nameEn]) {
+    if (!name?.trim()) continue;
+    if (hasArabicLetters(name)) out.ar.push(tokenizeName(normalizeArabicName(name, { stripPrefixes: true })));
+    else out.latin.push(name.normalize("NFKD").toLowerCase().replace(/[^a-z\s]/g, "").split(/\s+/).filter(Boolean));
+  }
+  return out;
+}
+
+/**
+ * True when two same-script names are one keying mistake apart: the given name with the same family name, or the whole name
+ * with spaces ignored (a missing or misplaced space, or a slip in the middle name).
+ */
+function nameSlip(q: PatientRecord, c: PatientRecord): boolean {
+  const keys = { q: formsOf(q).current, c: formsOf(c).current }, a = spellings(q), b = spellings(c);
+  const pairs: Array<[string[][], string[][]]> = [[a.ar, b.ar], [a.latin, b.latin], [keys.q.key, keys.c.key]];
+  return pairs.some(([xs, ys]) => xs.some((x) => ys.some((y) => {
+    if (x.length < 2 || y.length < 2) return false;
+    if (x[x.length - 1] === y[y.length - 1] && oneSlipApart(x[0]!, y[0]!)) return true;
+    const jx = x.join(""), jy = y.join("");
+    return (x.length !== y.length && jx === jy) || oneSlipApart(jx, jy);
+  })));
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------
@@ -462,8 +481,8 @@ export function matchRecords(query: PatientRecord, candidate: PatientRecord, pol
   if (givenNameMismatch) score = Math.min(score, policy.maxScoreOnGivenNameMismatch);
   score = round(score);
   if (score >= policy.thresholds.possible) return { candidateId: cid, outcome: "POSSIBLE_MATCH", score, reasons };
-  // A mistyped given name with the same family name, exact birth date and sex goes to a person to decide. It can never verify or link by itself.
-  if (dobAgree && !sexDisagree && givenNameSlip(query, candidate)) return { candidateId: cid, outcome: "POSSIBLE_MATCH", score: policy.thresholds.possible, reasons };
+  // A name one keying mistake apart with the same exact birth date and no sex conflict goes to a person to decide. It can never verify or link by itself.
+  if (dobAgree && !sexDisagree && nameSlip(query, candidate)) return { candidateId: cid, outcome: "POSSIBLE_MATCH", score: policy.thresholds.possible, reasons };
   return { candidateId: cid, outcome: "NO_MATCH", score, reasons };
 }
 
