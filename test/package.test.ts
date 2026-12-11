@@ -4,7 +4,7 @@ import * as api from "../src/index.js";
 
 describe("package surface", () => {
   it("exports the version and every module's main functions", () => {
-    expect(api.PATIENT_IDENTITY_VERSION).toBe("0.3.1");
+    expect(api.PATIENT_IDENTITY_VERSION).toBe("0.3.2");
     const required = [
       "toAsciiDigits", "stripNonDigits", "normalizeArabicName", "tokenizeName", "normalizeLatinName", "transliterationKeys", "arabicToLatinKey",
       "normalizeEgyptianMobile", "normalizePhone", "getCountryAdapter", "registerCountryAdapter", "EG_GOVERNORATES", "rankCandidates", "matchRecords",
