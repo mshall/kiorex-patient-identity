@@ -5,6 +5,7 @@ export * from "./digits.js";
 export * from "./arabic.js";
 export * from "./phone.js";
 export * from "./countries.js";
+export * from "./country-config.js";
 export * from "./matching.js";
 export * from "./blind-index.js";
 export * from "./completeness.js";
